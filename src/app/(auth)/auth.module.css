@@ -1,0 +1,170 @@
+/* Shared centered card layout for Login and Forgot Password pages */
+.page {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 3rem 1.25rem 4rem;
+  background:
+    radial-gradient(circle at 18% 15%, var(--brand-teal-soft) 0%, transparent 45%),
+    radial-gradient(circle at 82% 85%, var(--brand-coral-soft) 0%, transparent 42%),
+    var(--bg-subtle);
+}
+
+.card {
+  width: 100%;
+  max-width: 27rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 2.15rem;
+  box-shadow: var(--shadow-md);
+}
+
+.header {
+  margin-bottom: 1.5rem;
+}
+
+.kicker {
+  display: inline-block;
+  margin-bottom: 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brand-coral);
+}
+
+.header h1 {
+  font-size: 1.65rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  color: var(--ink);
+}
+
+.header p {
+  margin-top: 0.4rem;
+  color: var(--ink-secondary);
+  font-size: 0.9375rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.labelRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inlineLink {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--brand-teal);
+  text-decoration: none;
+}
+
+.inlineLink:hover {
+  text-decoration: underline;
+}
+
+.field input {
+  width: 100%;
+  min-height: 2.8rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--brand-coral);
+}
+
+.hint {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.error {
+  color: #b42324;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.submit {
+  width: 100%;
+  min-height: 2.9rem;
+  margin-top: 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--brand-teal);
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.submit:hover {
+  background: var(--brand-teal-hover);
+}
+
+.notice {
+  margin-top: 1.15rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  border: 1px solid #9ad8bc;
+  color: var(--success);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.footerNote {
+  margin-top: 1.5rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+}
+
+.footerNote a {
+  color: var(--brand-teal);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.footerNote a:hover {
+  text-decoration: underline;
+}
+
+.quickLinks {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 0.7rem;
+  font-size: 0.82rem;
+}
+
+.quickLinks a {
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

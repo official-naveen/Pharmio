@@ -1,9 +1,13 @@
+// Shop owner/staff dashboard route
+import DashboardClient from "./DashboardClient";
+import styles from "./workspace.module.css";
+
+export const metadata = { title: "Shop dashboard" };
+
 export default function DashboardPage() {
-    return (
-        <div>
-            <h1>Dashboard</h1>
-        </div>
-    )
-};
-
-
+  return (
+    <main className={styles.page}>
+      <DashboardClient />
+    </main>
+  );
+}

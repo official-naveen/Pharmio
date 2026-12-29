@@ -199,8 +199,8 @@ const features = [
   },
   {
     tag: "For pharmacies",
-    title: "Counter QR code & expiry tracking",
-    text: "Manage stock, expiry dates, and unit prices from one simple dashboard with a printable QR code for your counter.",
+    title: "Counter QR code & licence tracking",
+    text: "Manage stock quantities, MRP and sale prices, drug licences, and pharmacist validity from one dashboard with a counter QR page.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -218,7 +218,7 @@ const features = [
 const ownerPerks = [
   "Unique public shop page on its own subdomain",
   "Printable counter QR code for walk-in customers",
-  "Simple stock, expiry, and unit price dashboard",
+  "Simple stock quantity, MRP, and sale price dashboard",
 ];
 
 export default function HomePage() {
@@ -546,7 +546,7 @@ export default function HomePage() {
             <h2>Bring your pharmacy online in minutes</h2>
             <p>
               Give nearby buyers an easy way to find what you carry—and manage
-              inventory, expiry dates, and unit prices without clutter.
+              stock quantities, prices, licences, and pharmacists without clutter.
             </p>
 
             <ul className={styles.ownerPerks}>

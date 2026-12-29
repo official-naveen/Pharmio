@@ -94,6 +94,51 @@
   flex-shrink: 0;
 }
 
+.bellLink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.55rem;
+  height: 2.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  text-decoration: none;
+  transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.bellLink:hover {
+  color: var(--brand-teal);
+  background: var(--brand-teal-soft);
+  border-color: var(--brand-teal-tint);
+}
+
+.bellBadge {
+  position: absolute;
+  top: -0.25rem;
+  right: -0.25rem;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.28rem;
+  border-radius: 999px;
+  background: var(--brand-coral);
+  color: #ffffff;
+  font-size: 0.67rem;
+  font-weight: 800;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  border: 2px solid #ffffff;
+}
+
+.mobileControls {
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .loginLink {
   padding: 0.55rem 0.95rem;
   border-radius: var(--radius-sm);
@@ -235,6 +280,10 @@
   }
 
   .menuButton {
+    display: inline-flex;
+  }
+
+  .mobileControls {
     display: inline-flex;
   }
 }

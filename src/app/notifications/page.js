@@ -1,9 +1,13 @@
+// Notifications route surfacing schema-driven alerts
+import NotificationsClient from "./NotificationsClient";
+import styles from "../dashboard/workspace.module.css";
+
+export const metadata = { title: "Notifications" };
+
 export default function NotificationsPage() {
-    return (
-        <div>
-            <h1>Notifications</h1>
-        </div>
-    )
-};
-
-
+  return (
+    <main className={styles.page}>
+      <NotificationsClient />
+    </main>
+  );
+}
