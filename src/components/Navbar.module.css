@@ -1,0 +1,240 @@
+/* Sticky translucent light header so the teal Pharmio logo stays crisp without a box */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: var(--nav-height);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+/* Applied by Navbar.js once scrolled > 12px for stronger separation over page content */
+.scrolled {
+  background: rgba(255, 255, 255, 0.98);
+  border-bottom-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.nav {
+  max-width: var(--container-max);
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+  flex-shrink: 0;
+  border-radius: 10px;
+  padding: 0.2rem 0.25rem;
+  margin-left: -0.25rem;
+}
+
+.logoMark {
+  width: 2.35rem;
+  height: 2.35rem;
+  object-fit: contain;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.brand:hover .logoMark {
+  transform: scale(1.05);
+}
+
+.wordmark {
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  color: var(--brand-teal);
+  line-height: 1;
+}
+
+.desktopLinks {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.navLink {
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.navLink:hover {
+  color: var(--brand-teal);
+  background: var(--brand-teal-soft);
+}
+
+.active {
+  color: var(--brand-teal);
+  background: var(--brand-teal-soft);
+}
+
+.desktopActions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.loginLink {
+  padding: 0.55rem 0.95rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.loginLink:hover {
+  color: var(--brand-teal);
+  background: var(--bg-subtle);
+}
+
+.cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.58rem 1.1rem;
+  border-radius: var(--radius-sm);
+  background: var(--brand-teal);
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px -4px rgba(0, 104, 112, 0.45);
+  transition: background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cta:hover {
+  background: var(--brand-teal-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -6px rgba(0, 104, 112, 0.5);
+}
+
+.menuButton {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.menuButton:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.mobileDrawer {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  padding: 0.75rem 1.25rem 1.25rem;
+  animation: slideDown 0.16s ease-out;
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mobileLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mobileLink {
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.mobileLink:hover {
+  background: var(--brand-teal-soft);
+  color: var(--brand-teal);
+}
+
+.mobileActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.mobileLogin,
+.mobileCta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.mobileLogin {
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  background: #ffffff;
+}
+
+.mobileCta {
+  background: var(--brand-teal);
+  color: #ffffff;
+}
+
+/* Collapse desktop nav links/actions into the mobile drawer below 820px */
+@media (max-width: 820px) {
+  .desktopLinks,
+  .desktopActions {
+    display: none;
+  }
+
+  .menuButton {
+    display: inline-flex;
+  }
+}
