@@ -1,14 +1,6 @@
 BEGIN;
 
 -- Multi-tenant pharmacy platform (PostgreSQL 15+)
--- Updated & fixed schema:
---   1. weekly_confirmed_at and stock_items defaults/constraints placed in CREATE TABLE
---   2. sync_quantity() handles INSERT, UPDATE (including stock_item_id changes), and DELETE
---   3. confirm_weekly_stock() and create_sale() revoke PUBLIC execute and grant to shop_app
---   4. create_sale() validates JSON array shape, non-empty/positive qty, non-negative price,
---      and duplicate batch_id entries cleanly
---   5. public_shops & public_stock defined once in their final form (so search_shops matches)
---   6. Added missing indexes on stock_batches, sales, and sale_items
 
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
@@ -80,6 +72,7 @@ CREATE TABLE stock_items (
   composition    TEXT,
   company        TEXT NOT NULL,
   pack           TEXT NOT NULL DEFAULT '',
+  barcode        TEXT,                                             -- optional EAN/UPC/QR code for camera/POS scan
   quantity       INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
   mrp            NUMERIC(10,2) CHECK (mrp >= 0),
   purchase_price NUMERIC(10,2) CHECK (purchase_price >= 0),       -- hospital pharmacies
@@ -158,6 +151,9 @@ CREATE INDEX ON pharmacists (shop_id);
 CREATE INDEX ON users (shop_id);
 CREATE UNIQUE INDEX stock_unique
   ON stock_items (shop_id, lower(medicine_name), lower(company), lower(pack));
+CREATE UNIQUE INDEX stock_barcode_unique
+  ON stock_items (shop_id, barcode)
+  WHERE barcode IS NOT NULL AND barcode <> '';
 CREATE INDEX ON stock_batches (shop_id);
 CREATE INDEX ON stock_batches (stock_item_id);
 CREATE INDEX ON stock_batches (expiry_date);
@@ -167,7 +163,7 @@ CREATE INDEX ON notifications (user_id, created_at DESC);
 CREATE INDEX ON notification_deliveries (status) WHERE status <> 'sent';
 CREATE INDEX shops_name_search ON shops USING gin (name gin_trgm_ops);
 
--- Helpers
+-- Helpers for RLS session variables
 CREATE FUNCTION current_shop() RETURNS bigint LANGUAGE sql STABLE AS
   $$ SELECT NULLIF(current_setting('app.shop_id', true), '')::bigint $$;
 
@@ -195,7 +191,7 @@ END $$;
 CREATE TRIGGER stock_mark AFTER INSERT OR UPDATE OR DELETE ON stock_items
   FOR EACH ROW EXECUTE FUNCTION mark_stock_updated();
 
--- Keep stock_items.quantity synced across INSERT, UPDATE (including item reassignment), and DELETE
+-- Keep stock_items.quantity synced across INSERT, UPDATE, and DELETE on stock_batches
 CREATE FUNCTION sync_quantity() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
@@ -221,7 +217,7 @@ END $$;
 CREATE TRIGGER batch_sync AFTER INSERT OR UPDATE OR DELETE ON stock_batches
   FOR EACH ROW EXECUTE FUNCTION sync_quantity();
 
--- Public views: the only source for shop sites
+-- Public views: the only source for public shop sites
 CREATE VIEW public_shops AS
   SELECT id, subdomain, type, name, licence_holder, address, district, pincode,
          phone, email, opening_hours, gstin, stock_updated_at, weekly_confirmed_at
@@ -239,7 +235,6 @@ CREATE VIEW public_pharmacists AS
   WHERE p.active_from <= CURRENT_DATE
     AND (p.active_to IS NULL OR p.active_to >= CURRENT_DATE);
 
--- Public stock: non-expired batches only; hidden when weekly confirmation is overdue (>7 days or NULL)
 CREATE VIEW public_stock AS
   SELECT i.shop_id, i.medicine_name, i.composition, i.company, i.pack,
          COALESCE((SELECT SUM(b.quantity) FROM stock_batches b
@@ -307,7 +302,7 @@ END $$;
 CREATE TRIGGER users_owner AFTER INSERT ON users
   FOR EACH ROW WHEN (NEW.role = 'owner') EXECUTE FUNCTION owner_registered();
 
--- Run once a day from your scheduler (privileged role)
+-- Run once a day from your scheduler
 CREATE FUNCTION daily_reminders() RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
@@ -340,7 +335,6 @@ BEGIN
 END $$;
 
 -- Atomic billing function
--- p_items: [{"batch_id":1,"quantity":2,"unit_price":15.5}]
 CREATE FUNCTION create_sale(p_items jsonb, p_patient text DEFAULT NULL,
                             p_prescriber text DEFAULT NULL)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
@@ -365,7 +359,7 @@ BEGIN
     RAISE EXCEPTION 'Each batch may only appear once per bill';
   END IF;
 
-  PERFORM 1 FROM shops WHERE id = v_shop FOR UPDATE;  -- safe sequential bill numbers
+  PERFORM 1 FROM shops WHERE id = v_shop FOR UPDATE;
   INSERT INTO sales (shop_id, bill_no, sold_by, patient_name, prescriber)
   SELECT v_shop, COALESCE(MAX(bill_no), 0) + 1, v_user, NULLIF(trim(p_patient), ''), NULLIF(trim(p_prescriber), '')
   FROM sales WHERE shop_id = v_shop
@@ -439,12 +433,19 @@ BEGIN
   DELETE FROM stock_items WHERE id = p_item_id AND shop_id = v_shop;
 END $$;
 
--- Roles & tenant isolation (RLS).
--- The shop dashboard connects as shop_app (not table owner) and runs:
---   SET LOCAL app.shop_id = '<id>';
---   SET LOCAL app.user_id = '<id>';
-CREATE ROLE shop_app NOLOGIN;
-CREATE ROLE shop_public NOLOGIN;
+-- Roles & tenant isolation (RLS)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'shop_app') THEN
+    CREATE ROLE shop_app NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'shop_public') THEN
+    CREATE ROLE shop_public NOLOGIN;
+  END IF;
+END $$;
+
+-- Allow non-superuser managed DB owners (e.g. Neon, RDS) to SET LOCAL ROLE
+GRANT shop_app, shop_public TO CURRENT_USER;
 
 ALTER TABLE shops ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own ON shops USING (id = current_shop());
@@ -467,22 +468,21 @@ CREATE POLICY own ON notifications USING (user_id = current_app_user());
 ALTER TABLE qr_codes ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own ON qr_codes USING (shop_id = current_shop());
 
--- Shop dashboard grants (tight column-level permissions)
+GRANT USAGE ON SCHEMA public TO shop_app, shop_public;
+
+-- Shop dashboard grants
 GRANT SELECT ON shops, licences, pharmacists, qr_codes, sales, sale_items TO shop_app;
 GRANT UPDATE (phone, email, opening_hours) ON shops TO shop_app;
 GRANT SELECT, UPDATE (read_at) ON notifications TO shop_app;
 
--- stock_items: quantity is batch-synced, so shop_app cannot write quantity directly
 GRANT SELECT, DELETE ON stock_items TO shop_app;
-GRANT INSERT (shop_id, medicine_name, composition, company, pack, mrp,
+GRANT INSERT (shop_id, medicine_name, composition, company, pack, barcode, mrp,
   purchase_price, sale_price) ON stock_items TO shop_app;
-GRANT UPDATE (composition, mrp, purchase_price, sale_price)
+GRANT UPDATE (composition, barcode, mrp, purchase_price, sale_price)
   ON stock_items TO shop_app;
 
--- stock_batches: no DELETE grant so billed batches stay intact
 GRANT SELECT, INSERT, UPDATE ON stock_batches TO shop_app;
 
--- Function execution grants
 REVOKE EXECUTE ON FUNCTION confirm_weekly_stock() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION confirm_weekly_stock() TO shop_app;
 REVOKE EXECUTE ON FUNCTION create_sale(jsonb, text, text) FROM PUBLIC;

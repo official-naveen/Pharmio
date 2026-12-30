@@ -1,23 +1,21 @@
 // Secondary dashboard tabs split out for readability:
-//   - LicencesTab    : read-only drug licences (SELECT only for shop_app)
+//   - LicencesTab    : read-only drug licences
 //   - PharmacistsTab : read-only active & past pharmacists
 //   - QrTab          : shop's Counter QR target_url + scan count
-//   - TeamTab        : owner-only staff login management (uses server role)
+//   - TeamTab        : owner-only staff login management
 //   - ProfileTab     : owner-editable contact fields + read-only shop identity
 "use client";
 
 import QrPreviewIcon from "@/components/QrPreviewIcon";
-import { getShopTypeLabel } from "@/lib/schema";
+import { formatShortDate, getShopTypeLabel } from "@/lib/schema";
 import styles from "./workspace.module.css";
 
 export function LicencesTab({ licences }) {
   return (
     <div className={styles.panel}>
-      <h2>
-        Drug licences (<code>licences</code> — read-only for <code>shop_app</code>)
-      </h2>
+      <h2>Drug licences</h2>
       <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-        Licence uploads, renewals, and verification are handled by the admin console.
+        Licence uploads, renewals, and verification are managed by platform admins.
       </p>
       <div className={styles.tableWrap}>
         <table className={styles.table}>
@@ -34,10 +32,12 @@ export function LicencesTab({ licences }) {
               <tr key={lic.id}>
                 <td><strong>Form {lic.form_type}</strong></td>
                 <td>{lic.licence_no}</td>
-                <td>{lic.valid_until || "—"}</td>
+                <td>{formatShortDate(lic.valid_until) || "—"}</td>
                 <td>
                   {lic.verified_at ? (
-                    <span className={styles.badgeGreen}>Verified {lic.verified_at}</span>
+                    <span className={styles.badgeGreen}>
+                      Verified {formatShortDate(lic.verified_at)}
+                    </span>
                   ) : (
                     <span className={styles.badgeAmber}>Pending review</span>
                   )}
@@ -55,11 +55,9 @@ export function PharmacistsTab({ pharmacists }) {
   const activeCount = pharmacists.filter((p) => p.active_to === null).length;
   return (
     <div className={styles.panel}>
-      <h2>
-        Pharmacists (<code>pharmacists</code> — read-only for <code>shop_app</code>)
-      </h2>
+      <h2>Pharmacists</h2>
       <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-        Active appointed pharmacists ({activeCount}). Contact admin to update appointments.
+        Active appointed pharmacists ({activeCount}). Contact support to update appointments.
       </p>
       <div className={styles.tableWrap}>
         <table className={styles.table}>
@@ -77,11 +75,13 @@ export function PharmacistsTab({ pharmacists }) {
               <tr key={ph.id}>
                 <td>
                   <strong>{ph.name}</strong>
-                  <div className={styles.muted}>Consent: {ph.consent_at}</div>
+                  <div className={styles.muted}>Consent: {formatShortDate(ph.consent_at)}</div>
                 </td>
                 <td>{ph.registration_no}</td>
-                <td>{ph.reg_valid_until || "—"}</td>
-                <td>{ph.active_from} → {ph.active_to || "Present"}</td>
+                <td>{formatShortDate(ph.reg_valid_until) || "—"}</td>
+                <td>
+                  {formatShortDate(ph.active_from)} → {formatShortDate(ph.active_to) || "Present"}
+                </td>
                 <td>
                   <span className={ph.active_to ? styles.badgeAmber : styles.badgeGreen}>
                     {ph.active_to ? "Past" : "Active"}
@@ -99,9 +99,7 @@ export function PharmacistsTab({ pharmacists }) {
 export function QrTab({ qrCode }) {
   return (
     <div className={styles.panel}>
-      <h2>
-        Counter QR code (<code>qr_codes</code>)
-      </h2>
+      <h2>Counter QR code</h2>
       {qrCode ? (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "1.5rem", alignItems: "center" }}>
           <div
@@ -119,11 +117,10 @@ export function QrTab({ qrCode }) {
               Target URL: <strong>{qrCode.target_url}</strong>
             </p>
             <p className={styles.sub}>
-              Total scans (<code>scan_count</code>): <strong>{qrCode.scan_count}</strong>
+              Total scans: <strong>{qrCode.scan_count}</strong>
             </p>
             <p className={styles.muted} style={{ marginTop: "0.35rem" }}>
-              Generated {qrCode.created_at}. Printable QR image is built from{" "}
-              <code>qr_codes.target_url</code>.
+              Issued {formatShortDate(qrCode.created_at)}.
             </p>
           </div>
         </div>
@@ -138,12 +135,9 @@ export function TeamTab({ team, formError, savedNote, onAddStaff, onRemoveStaff 
   return (
     <>
       <form className={styles.panel} onSubmit={onAddStaff} noValidate>
-        <h2>
-          Add staff login (<code>users</code>, <code>role = &apos;staff&apos;</code>)
-        </h2>
+        <h2>Add staff login</h2>
         <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-          Because <code>shop_app</code> has no grant on <code>users</code>, the API
-          verifies <code>session.role === &apos;owner&apos;</code> and inserts via the server role.
+          Staff members can manage stock, batches, and billing for this shop.
         </p>
         <div className={styles.formGrid}>
           <label className={styles.field}>
@@ -169,14 +163,13 @@ export function TeamTab({ team, formError, savedNote, onAddStaff, onRemoveStaff 
       </form>
 
       <div className={styles.panel}>
-        <h2>Shop logins (private — never shown publicly)</h2>
+        <h2>Shop logins</h2>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
                 <th>Mobile (login)</th>
                 <th>Role</th>
-                <th>Shop ID</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -189,7 +182,6 @@ export function TeamTab({ team, formError, savedNote, onAddStaff, onRemoveStaff 
                       {member.role}
                     </span>
                   </td>
-                  <td>{member.shop_id}</td>
                   <td>
                     {member.role === "staff" ? (
                       <button
@@ -218,9 +210,6 @@ export function ProfileTab({ shop, isOwner, formError, savedNote, onSaveContact 
     <>
       <form className={styles.panel} onSubmit={onSaveContact} noValidate>
         <h2>Shop contact ({isOwner ? "editable by owner" : "read-only for staff"})</h2>
-        <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-          <code>GRANT UPDATE (phone, email, opening_hours) ON shops TO shop_app</code>
-        </p>
         <div className={styles.formGrid}>
           <label className={styles.field}>
             Public phone *
@@ -253,7 +242,7 @@ export function ProfileTab({ shop, isOwner, formError, savedNote, onSaveContact 
       <div className={styles.panel}>
         <h2>Verified shop identity (read-only)</h2>
         <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-          Contact platform admin to change your subdomain, type, name, licence holder, address, pincode, GSTIN, or status.
+          Contact platform admin to update your subdomain, type, name, licence holder, address, pincode, GSTIN, or status.
         </p>
         <div className={styles.formGrid}>
           <label className={styles.field}>

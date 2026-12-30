@@ -1,102 +1,114 @@
 # Pharmio
 
-**Pharmio** is a multi-tenant pharmacy discovery, inventory, compliance, and billing platform built with **Next.js 16 (App Router)** and backed by a **PostgreSQL 15+** multi-tenant schema (`db/schema.sql`).
+**Pharmio** is a multi-tenant pharmacy discovery, inventory, compliance, and billing platform built with **Next.js 16 (App Router)** and backed by **PostgreSQL 15+** (`db/schema.sql`).
 
-Every approved pharmacy gets its own public storefront URL (`<subdomain>.pharmio.in`) with verified Indian statutory disclosures, a printable Counter QR page, batch-tracked stock management, and PDF/thermal invoice billing.
+Every approved pharmacy gets its own public storefront URL (`<subdomain>.pharmio.in`) with Indian statutory disclosures, a Counter QR page, batch-tracked stock management, atomic billing, and printable A4 / 80mm thermal PDF invoices.
 
 ---
 
 ## Key Features
 
 ### 1. Public Buyer Discovery
-- **Home (`/`)**: Quick medicine search, popular categories, workflow overview, and pharmacy onboarding CTA.
-- **Medicine & Shop Search (`/search`)**:
-  - Search live inventory from `public_stock` (non-expired batches only; shops whose `weekly_confirmed_at` is missing or older than 7 days are hidden automatically).
-  - Search live pharmacies via `search_shops(q)` by name, subdomain, district, or 6-digit pincode.
-  - Retail pharmacies display `MRP`; hospital pharmacies also expose `purchase_price` and `sale_price`.
-- **Medicine Comparison (`/medicine/[id]`)**: Side-by-side price and stock comparison across all live confirmed pharmacies carrying the same medicine.
+- **Home (`/`)**: Quick medicine search and live stock summary from `public_shops` & `public_stock`.
+- **Medicine & Pharmacy Search (`/search`)**:
+  - Live queries via `/api/public/search` using the read-only `shop_public` role (`public_stock` & `search_shops(q)`).
+  - Non-expired batch quantities only; shops without a weekly confirmation in the last 7 days are hidden automatically.
+  - Retail pharmacies expose `MRP`; hospital pharmacies also expose `purchase_price` and `sale_price`.
+- **Medicine Comparison (`/medicine/[id]`)**: Side-by-side price and stock comparison across live confirmed pharmacies.
 - **Pharmacy Storefront (`/shops/[id]`)**:
-  - Clean, non-repetitive layout with shop contact details, registered premises, opening hours, and GSTIN.
-  - **Mandatory Pharmacy Disclosure (India)** under *Drugs & Cosmetics Rules, 1945* and *Pharmacy Act, 1948*: Proprietor/Licence Holder, verified drug licences (Forms `20`, `21`, `20B`, `21B`), appointed registered pharmacist & State Council registration number, and Schedule H/H1/X dispensing notice.
-  - Interactive live inventory with search, brand filter chips, `In stock only` toggle, price/stock sorting, and Counter QR card.
+  - Shop contact details, registered premises, opening hours, and GSTIN.
+  - **Mandatory Pharmacy Disclosure (India)** (*Drugs & Cosmetics Rules, 1945 · Pharmacy Act, 1948*): Licence Holder, verified Drug Licences (`Form 20/21/20B/21B`), appointed Registered Pharmacist(s) with State Council Registration No., and Schedule H/H1/X dispensing notice.
+  - Searchable, brand-filterable, sortable live inventory and Counter QR card.
 
-### 2. Pharmacy Onboarding & Auth
-- **4-Step Registration (`/signup`)**: Maps directly to `users` (`owner`), `shops` (`pending`), `licences[]`, and `pharmacists` (with upload validation, `UNIQUE (form_type, licence_no)` check, and `consent_at`).
-- **Login (`/login`) & Password Reset (`/forgot-password`)**: Mobile-based authentication (`users.mobile` + `password_hash`).
+### 2. Auth & Onboarding
+- **4-Step Pharmacy Registration (`/signup` -> `POST /api/auth/signup`)**:
+  - Creates `shops` (`pending`), `users` (`owner`), `licences[]`, `pharmacists`, and `qr_codes` inside one transaction.
+  - Stores uploaded licence files and pharmacist documents privately under `storage/uploads/`, served with strict authorization via `/api/files/[...key]`.
+- **Login (`/login`), Logout (`/api/auth/logout`), Session (`/api/auth/me`) & Password Reset (`/forgot-password`)**:
+  - Mobile-based auth (`users.mobile` + `scrypt` `password_hash`) with signed `HttpOnly` session cookies (`SESSION_SECRET`).
 
 ### 3. Shop Dashboard (`/dashboard`)
-- **Owner vs Staff role switcher**: Enforces `shop_app` column grants and role rules.
-- **Compulsory Weekly Stock Confirmation**: Calls `confirm_weekly_stock()` (`weekly_confirmed_at`), keeping billing activity (`stock_updated_at`) separate from public visibility.
-- **Stock & Batches (`stock_items` + `stock_batches`)**:
-  - Add items (`quantity = 0` by default) and edit allowed columns (`composition`, `mrp`, `purchase_price`, `sale_price`).
-  - Add batches with `batch_no` and `expiry_date`; `sync_quantity()` keeps `stock_items.quantity` synced.
-  - Delete unbilled items/batches safely (`delete_stock_item()`, `delete_stock_batch()`) while protecting batches referenced in past bills (with one-click **Zero** action).
-- **Billing & Printable Invoices (`create_sale()` + `InvoiceModal`)**:
-  - Create sequential bills (`bill_no`) from non-expired sellable batches only.
-  - Auto-opens a **Cash Memo / Invoice** modal supporting **A4 Invoice** and **Thermal 80mm** layouts, Pharmio logo branding, drug licence & pharmacist details, amount in words, MRP savings, clean **Print / Save PDF** (isolated `<iframe>` with zero blank pages), and **Download HTML**.
-- **Team, Licences, Pharmacists, Counter QR & Shop Profile**: Owner-only staff management and contact editing (`phone`, `email`, `opening_hours`).
+- **Tenant Isolation (RLS)**: Executes queries inside `withShopSession()` (`SET LOCAL ROLE shop_app` + `app.shop_id` + `app.user_id`).
+- **Compulsory Weekly Stock Confirmation (`POST /api/dashboard/confirm-weekly`)**: Calls `confirm_weekly_stock()`.
+- **Stock & Batches (`/api/dashboard/stock/*`, `/api/dashboard/batches/*`)**:
+  - Add/update/delete unbilled items (`delete_stock_item()`), link medicine barcodes via phone camera or USB/manual scanner, and manage batches (`delete_stock_batch()`), with `sync_quantity()` keeping `stock_items.quantity` synced.
+- **Barcode Billing & Email Invoices (`POST /api/dashboard/sales`, `POST /api/dashboard/sales/[id]/email`)**:
+  - Scan medicine packs using the **phone camera** (`BarcodeDetector` + `@zxing/browser` fallback) or USB barcode scanner to automatically match the shop's stock item, select its earliest-expiring (FEFO) sellable batch, and increment bill quantities.
+  - Unlinked barcodes can be linked to an existing medicine inline during billing.
+  - Calls `create_sale()` atomically for non-expired sellable batches.
+  - Generates **A4** and **Thermal 80mm** invoices (`InvoiceModal`) with Pharmio logo branding, verified licence numbers, pharmacist details, amount in words, MRP savings, isolated `<iframe>` PDF printing, offline HTML download, and **buyer email delivery** sent from the platform's configured SMTP account (`SMTP_USER` + app password `SMTP_PASS`).
+- **Owner-only Team & Profile (`/api/dashboard/staff/*`, `/api/dashboard/profile`)**: Manage staff logins and update shop `phone`, `email`, `opening_hours`.
 
-### 4. Platform Admin Console (`/admin`) & Notifications (`/notifications`)
-- **Shop & Compliance Control**:
-  - Filter/search shops, one-click **Approve & Go Live**, **Suspend**, or **Reactivate** (automatically queues `approval` / `suspension` notifications).
-  - Edit locked shop metadata (`name`, `type`, `subdomain`, `licence_holder`, `address`, `district`, `pincode`, `gstin`).
-  - Verify/revoke/add drug licences (`verified_at` + `verified_by`), appoint or end pharmacist tenures, and issue Counter QR codes.
-- **Notifications & Delivery Queue**:
-  - Compose and send targeted or broadcast notifications (`notify()`) across `sms`, `email`, `whatsapp`, or `push`.
-  - Run `daily_reminders()` scan for expiring licences/pharmacists (≤30 days) and overdue weekly stock confirmations (>7 days).
-  - Inspect and retry `notification_deliveries` (`queued`, `sent`, `failed`).
-  - **Navbar Notification Bell**: Unread alert badge synced across `/admin`, `/dashboard`, and `/notifications`.
+### 4. Admin Console (`/admin`) & Notifications (`/notifications`)
+- **Admin Controls (`/api/admin/*`)**:
+  - Approve, go live, suspend, or reactivate shops (triggering `shop_status_notify()` and issuing `qr_codes`).
+  - Edit shop identity fields, verify/revoke/add drug licences, inspect uploaded private files, appoint/end pharmacist tenures, and issue Counter QR codes.
+  - Send targeted or broadcast notifications (`notify()`), run `daily_reminders()`, and mark `notification_deliveries` as sent.
+- **Notifications Inbox (`/notifications` -> `/api/notifications`)**: Live unread bell badge in the navbar and per-user `read_at` tracking.
 
 ---
 
-## Project Structure
+## Database & Local Setup
 
-```text
-db/
-  schema.sql                  # Full PostgreSQL 15+ schema (tables, triggers, views, RLS, grants, RPCs)
-src/
-  lib/
-    schema.js                 # Shared constants, regex validators, public view mirrors, demo seed data
-    demoStore.js              # Client-side demo state & localStorage sync for Admin/Notifications/Navbar
-  components/
-    Navbar.js                 # Sticky header with live unread notifications bell badge
-    Footer.js                 # Grouped footer links
-    QrPreviewIcon.js          # Reusable Counter QR preview graphic
-  app/
-    page.js                   # Landing page
-    search/                   # Public medicine & pharmacy search
-    medicine/[id]/            # Multi-shop price & stock comparison
-    shops/[id]/               # Public subdomain storefront with Indian statutory disclosures
-    (auth)/                   # /signup, /login, /forgot-password
-    dashboard/                # Owner/staff workspace: StockSection, BillingSection, InvoiceModal, tabs
-    admin/                    # Admin console: AdminShopsTab, AdminNotifyTab
-    notifications/            # In-app notification inbox & delivery status
+### 1. Prerequisites
+- **Node.js 20+**
+- **PostgreSQL 15+** running locally or remotely
+
+### 2. Configure Environment Variables
+Copy `.env.example` to `.env.local` and fill in your PostgreSQL connection string and session secret:
+
+```bash
+cp .env.example .env.local
 ```
 
----
+```env
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/pharmio
+SESSION_SECRET=replace-with-a-random-32-char-secret
+APP_BASE_DOMAIN=pharmio.in
 
-## Database Setup (`db/schema.sql`)
+# Platform SMTP for emailing customer invoices from your own email + app password
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-16-char-app-password
+SMTP_FROM_NAME=Pharmio Billing
+```
 
-`db/schema.sql` targets **PostgreSQL 15+** and defines:
-- **Tables**: `shops`, `users`, `licences`, `pharmacists`, `stock_items`, `stock_batches`, `sales`, `sale_items`, `qr_codes`, `notifications`, `notification_deliveries`
-- **Views**: `public_shops`, `public_licences`, `public_pharmacists`, `public_stock`
-- **Functions & Triggers**: `set_updated_at()`, `mark_stock_updated()`, `sync_quantity()`, `search_shops(q)`, `notify()`, `shop_status_notify()`, `owner_registered()`, `daily_reminders()`, `confirm_weekly_stock()`, `create_sale()`, `delete_stock_batch()`, `delete_stock_item()`
-- **Security**: Row-Level Security (`current_shop()`, `current_app_user()`) and least-privilege roles `shop_app` and `shop_public`
+> **Note on Email & Phone Camera:**
+> - For Gmail, enable 2-Step Verification and generate a 16-character **App Password** for `SMTP_PASS` (never commit `.env.local`). Buyers receive invoices sent from `SMTP_USER` with `Reply-To` set to the pharmacy's email when available.
+> - Phone camera scanning uses `navigator.mediaDevices.getUserMedia`, which browsers require to be served over **HTTPS** (or `localhost`). On local HTTP LAN IPs, use an HTTPS tunnel or the manual/USB scanner input.
 
-> Note: The frontend currently runs on deterministic demo data (`src/lib/schema.js` + `src/lib/demoStore.js`) so every workflow can be tested locally before wiring PostgreSQL API routes.
-
----
-
-## Local Development
+### 3. Install Dependencies & Initialize Database
 
 ```bash
 npm install
+npm run db:init
+```
+
+Create your first platform admin account (`role = 'admin'`, `shop_id = NULL`):
+
+```bash
+npm run db:admin -- 9900000001 YourStrongPassword
+```
+
+To reset and re-apply `db/schema.sql` from scratch:
+
+```bash
+npm run db:init -- --reset
+```
+
+### 4. Run the App
+
+```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://localhost:3000](http://localhost:3000). Verify DB connectivity anytime at `GET /api/health`.
 
 ### Scripts
 - `npm run dev` — Start the Next.js development server
-- `npm run lint` — Run ESLint across the project
-- `npm run build` — Create an optimized production build
+- `npm run build` — Build for production
+- `npm run lint` — Run ESLint
+- `npm run db:init` — Apply `db/schema.sql` to `DATABASE_URL`
+- `npm run db:admin -- <mobile> <password>` — Create or update a platform admin user
+- `npm run db:seed` — Populate sample pharmacies, stock batches, bills, and notifications

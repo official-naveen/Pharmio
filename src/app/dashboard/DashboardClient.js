@@ -1,34 +1,17 @@
-// Shop dashboard with Owner vs Staff role split aligned to db/schema.sql:
-//   - stock_items   : INSERT (no qty), UPDATE (composition, mrp, purchase_price, sale_price),
-//                     delete_stock_item() removes unbilled items cleanly
-//   - stock_batches : SELECT, INSERT, UPDATE + delete_stock_batch() for unbilled batches;
-//                     sync_quantity() trigger keeps stock_items.quantity in sync
-//   - sales/items   : SELECT only; writes go through create_sale() + InvoiceModal PDF
-//   - weekly confirm: confirm_weekly_stock() sets shops.weekly_confirmed_at
+// Shop dashboard connected to PostgreSQL via /api/dashboard/* routes (RLS shop_app role).
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  DEMO_LICENCES,
-  DEMO_PHARMACISTS,
-  DEMO_QR_CODES,
-  DEMO_SALES,
-  DEMO_SALE_ITEMS,
-  DEMO_SHOPS,
-  DEMO_STOCK_BATCHES,
-  DEMO_STOCK_ITEMS,
-  DEMO_TODAY,
-  DEMO_USERS,
   MOBILE_REGEX,
-  getNextBillNo,
+  formatShortDate,
   getNonExpiredQuantity,
   getShopTypeLabel,
-  getTotalBatchQuantity,
   isBatchExpired,
   isWeeklyStockConfirmed,
+  todayIsoDate,
 } from "@/lib/schema";
-import { useDemoStore } from "@/lib/demoStore";
 import StockSection from "./StockSection";
 import BillingSection from "./BillingSection";
 import {
@@ -50,37 +33,88 @@ const BASE_TABS = [
 ];
 
 export default function DashboardClient() {
-  const [role, setRole] = useState("owner"); // Demo toggle: "owner" | "staff"
   const [tab, setTab] = useState("stock");
-  const [shop, setShop] = useState(DEMO_SHOPS[0]);
-  const [stock, setStock] = useState(
-    DEMO_STOCK_ITEMS.filter((i) => i.shop_id === DEMO_SHOPS[0].id)
-  );
-  const [batches, setBatches] = useState(
-    DEMO_STOCK_BATCHES.filter((b) => b.shop_id === DEMO_SHOPS[0].id)
-  );
-  const [sales, setSales] = useState(
-    DEMO_SALES.filter((s) => s.shop_id === DEMO_SHOPS[0].id)
-  );
-  const [saleItems, setSaleItems] = useState(
-    DEMO_SALE_ITEMS.filter((si) =>
-      DEMO_SALES.some((s) => s.shop_id === DEMO_SHOPS[0].id && s.id === si.sale_id)
-    )
-  );
-  const [team, setTeam] = useState(
-    DEMO_USERS.filter((u) => u.shop_id === DEMO_SHOPS[0].id)
-  );
-  const { notifications } = useDemoStore();
+  const [loading, setLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState(200);
+  const [loadError, setLoadError] = useState("");
+  const [data, setData] = useState(null);
   const [formError, setFormError] = useState("");
   const [savedNote, setSavedNote] = useState("");
   const [confirmNote, setConfirmNote] = useState("");
 
-  const isOwner = role === "owner";
+  const loadDashboard = useCallback(async () => {
+    try {
+      const res = await fetch("/api/dashboard", { cache: "no-store" });
+      setAuthStatus(res.status);
+      const json = await res.json();
+      if (!res.ok) {
+        setLoadError(json.error || "Unable to load dashboard.");
+        return;
+      }
+      setLoadError("");
+      setData(json);
+    } catch {
+      setLoadError("Network error while loading dashboard.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(loadDashboard, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadDashboard]);
+
+  if (loading) {
+    return <p className={styles.sub}>Loading shop dashboard…</p>;
+  }
+
+  if (authStatus === 401) {
+    return (
+      <div className={styles.panel}>
+        <h2>Sign in to access your shop dashboard</h2>
+        <p className={styles.sub} style={{ marginBottom: "1rem" }}>
+          Log in with your shop owner or staff mobile number.
+        </p>
+        <div className={styles.btnRow}>
+          <Link href="/login" className={styles.primaryBtn}>
+            Log in
+          </Link>
+          <Link href="/signup" className={styles.secondaryBtn}>
+            Register pharmacy
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 403) {
+    return (
+      <div className={styles.panel}>
+        <h2>Shop account required</h2>
+        <p className={styles.sub} style={{ marginBottom: "1rem" }}>
+          You are logged in as a platform admin. Open the Admin Console to manage shops.
+        </p>
+        <Link href="/admin" className={styles.primaryBtn}>
+          Go to Admin console
+        </Link>
+      </div>
+    );
+  }
+
+  if (loadError || !data?.shop) {
+    return (
+      <div className={styles.panel}>
+        <p className={styles.error}>{loadError || "Shop workspace not found."}</p>
+      </div>
+    );
+  }
+
+  const { user, shop, stock, batches, licences, pharmacists, qrCode, sales, saleItems, team, unreadAlerts } = data;
+  const isOwner = user.role === "owner";
   const isHospital = shop.type === "hospital";
-  const today = DEMO_TODAY;
-  const currentUser =
-    team.find((u) => u.role === role) ?? team[0] ?? { id: 10, role };
-  const confirmed = isWeeklyStockConfirmed(shop, today);
+  const today = todayIsoDate();
+  const confirmed = isWeeklyStockConfirmed(shop);
 
   const visibleTabs = isOwner
     ? [
@@ -90,205 +124,90 @@ export default function DashboardClient() {
       ]
     : BASE_TABS;
 
-  const licences = DEMO_LICENCES.filter((l) => l.shop_id === shop.id);
-  const pharmacists = DEMO_PHARMACISTS.filter((p) => p.shop_id === shop.id);
-  const qrCode = DEMO_QR_CODES.find((q) => q.shop_id === shop.id) ?? null;
+  async function apiCall(url, options) {
+    const res = await fetch(url, options);
+    const json = await res.json();
+    if (!res.ok) return { error: json.error || "Request failed." };
+    await loadDashboard();
+    return json;
+  }
 
-  function switchRole(nextRole) {
-    setRole(nextRole);
-    setFormError("");
-    setSavedNote("");
-    if (nextRole === "staff" && tab === "team") {
-      setTab("stock");
+  async function handleConfirmWeeklyStock() {
+    const res = await apiCall("/api/dashboard/confirm-weekly", { method: "POST" });
+    if (res.error) {
+      setConfirmNote(res.error);
+      return;
     }
+    setConfirmNote("Weekly stock confirmed. Inventory is now visible publicly for 7 days.");
   }
 
-  // Mirrors confirm_weekly_stock() RPC
-  function handleConfirmWeeklyStock() {
-    setShop((prev) => ({
-      ...prev,
-      weekly_confirmed_at: today,
-      updated_at: today,
-    }));
-    setConfirmNote(
-      `Called confirm_weekly_stock(): shops.weekly_confirmed_at set to ${today}. Stock is visible in public_stock for 7 days.`
-    );
-  }
-
-  // --- Stock item & batch handlers ---
-
-  function handleAddStockItem(fields) {
-    const newId = Date.now();
-    setStock((prev) => [
-      { id: newId, shop_id: shop.id, ...fields, quantity: 0, updated_at: today },
-      ...prev,
-    ]);
-    setShop((prev) => ({ ...prev, stock_updated_at: today }));
-    return newId;
-  }
-
-  function handleUpdateStockItem(itemId, patch) {
-    setStock((prev) =>
-      prev.map((item) =>
-        item.id !== itemId
-          ? item
-          : {
-              ...item,
-              composition: patch.composition,
-              mrp: patch.mrp,
-              purchase_price:
-                patch.purchase_price !== undefined
-                  ? patch.purchase_price
-                  : item.purchase_price,
-              sale_price: patch.sale_price,
-              updated_at: today,
-            }
-      )
-    );
-    setShop((prev) => ({ ...prev, stock_updated_at: today }));
-  }
-
-  function handleRemoveStockItem(itemId) {
-    const itemBatchIds = new Set(
-      batches.filter((b) => b.stock_item_id === itemId).map((b) => b.id)
-    );
-    if (saleItems.some((si) => itemBatchIds.has(si.batch_id))) {
-      return {
-        error:
-          "Cannot delete: this item has batches used in past bills. Zero its batches instead.",
-      };
-    }
-
-    if (itemBatchIds.size > 0) {
-      setBatches((prev) => prev.filter((b) => b.stock_item_id !== itemId));
-    }
-    setStock((prev) => prev.filter((item) => item.id !== itemId));
-    setShop((prev) => ({ ...prev, stock_updated_at: today }));
-    return { removedBatchCount: itemBatchIds.size };
-  }
-
-  // Recomputes stock_items.quantity from batches (mirrors sync_quantity() trigger)
-  function syncStockTotals(nextBatches, affectedItemIds) {
-    const idSet = new Set(affectedItemIds);
-    setStock((prev) =>
-      prev.map((item) =>
-        idSet.has(item.id)
-          ? {
-              ...item,
-              quantity: getTotalBatchQuantity(item.id, nextBatches),
-              updated_at: today,
-            }
-          : item
-      )
-    );
-    setShop((prev) => ({ ...prev, stock_updated_at: today }));
-  }
-
-  function handleAddBatch({ stock_item_id, batch_no, expiry_date, quantity }) {
-    const nextBatches = [
-      ...batches,
-      { id: Date.now(), shop_id: shop.id, stock_item_id, batch_no, expiry_date, quantity },
-    ];
-    setBatches(nextBatches);
-    syncStockTotals(nextBatches, [stock_item_id]);
-  }
-
-  function handleAdjustBatchQty(batchId, delta) {
-    const target = batches.find((b) => b.id === batchId);
-    if (!target) return;
-    const nextBatches = batches.map((b) =>
-      b.id === batchId ? { ...b, quantity: Math.max(0, b.quantity + delta) } : b
-    );
-    setBatches(nextBatches);
-    syncStockTotals(nextBatches, [target.stock_item_id]);
-  }
-
-  function handleDeleteBatch(batchId) {
-    if (saleItems.some((si) => si.batch_id === batchId)) {
-      return {
-        error: "Cannot delete this batch because it appears in a past bill. Zero it instead.",
-      };
-    }
-    const target = batches.find((b) => b.id === batchId);
-    if (!target) return { error: "Batch not found." };
-    const nextBatches = batches.filter((b) => b.id !== batchId);
-    setBatches(nextBatches);
-    syncStockTotals(nextBatches, [target.stock_item_id]);
-    return { ok: true };
-  }
-
-  function handleZeroBatch(batchId) {
-    const target = batches.find((b) => b.id === batchId);
-    if (!target) return;
-    const nextBatches = batches.map((b) =>
-      b.id === batchId ? { ...b, quantity: 0 } : b
-    );
-    setBatches(nextBatches);
-    syncStockTotals(nextBatches, [target.stock_item_id]);
-  }
-
-  // --- Billing handler (mirrors create_sale()) ---
-
-  function handleCreateSale({ items, patient_name, prescriber }) {
-    const seen = new Set();
-    for (const line of items) {
-      if (seen.has(line.batch_id)) {
-        return { error: `Batch ${line.batch_id} appears more than once.` };
-      }
-      seen.add(line.batch_id);
-      const batch = batches.find((b) => b.id === line.batch_id && b.shop_id === shop.id);
-      if (!batch || isBatchExpired(batch, today) || batch.quantity < line.quantity) {
-        return { error: `Batch ${line.batch_id} is unavailable, short, or expired.` };
-      }
-    }
-
-    const bill_no = getNextBillNo(shop.id, sales);
-    const saleId = Date.now();
-    const affectedItemIds = [];
-    const qtyByBatch = new Map(items.map((l) => [l.batch_id, l.quantity]));
-
-    const nextBatches = batches.map((b) => {
-      if (!qtyByBatch.has(b.id)) return b;
-      affectedItemIds.push(b.stock_item_id);
-      return { ...b, quantity: b.quantity - qtyByBatch.get(b.id) };
+  const handleAddStockItem = (fields) =>
+    apiCall("/api/dashboard/stock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
     });
 
-    setBatches(nextBatches);
-    syncStockTotals(nextBatches, affectedItemIds);
-    setSales((prev) => [
-      ...prev,
-      {
-        id: saleId,
-        shop_id: shop.id,
-        bill_no,
-        sold_by: currentUser.id,
-        patient_name,
-        prescriber,
-        sold_at: today,
-      },
-    ]);
-    setSaleItems((prev) => [
-      ...prev,
-      ...items.map((l) => ({
-        sale_id: saleId,
-        batch_id: l.batch_id,
-        quantity: l.quantity,
-        unit_price: l.unit_price,
-      })),
-    ]);
+  const handleUpdateStockItem = (itemId, patch) =>
+    apiCall(`/api/dashboard/stock/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
 
-    return { bill_no, sale_id: saleId };
-  }
+  const handleRemoveStockItem = (itemId) =>
+    apiCall(`/api/dashboard/stock/${itemId}`, { method: "DELETE" });
 
-  // --- Team & shop contact handlers (owner-only) ---
+  const handleAddBatch = (fields) =>
+    apiCall("/api/dashboard/batches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    });
 
-  function handleAddStaff(e) {
+  const handleAdjustBatchQty = (batchId, quantity) =>
+    apiCall(`/api/dashboard/batches/${batchId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity: Math.max(0, quantity) }),
+    });
+
+  const handleZeroBatch = (batchId) =>
+    apiCall(`/api/dashboard/batches/${batchId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity: 0 }),
+    });
+
+  const handleDeleteBatch = (batchId) =>
+    apiCall(`/api/dashboard/batches/${batchId}`, { method: "DELETE" });
+
+  const handleCreateSale = (payload) =>
+    apiCall("/api/dashboard/sales", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+  const handleLinkBarcode = (item, barcode) =>
+    apiCall(`/api/dashboard/stock/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        composition: item.composition ?? "",
+        barcode,
+        mrp: item.mrp,
+        purchase_price: item.purchase_price,
+        sale_price: item.sale_price,
+      }),
+    });
+
+  async function handleAddStaff(e) {
     e.preventDefault();
-    if (!isOwner) return;
-
-    const data = new FormData(e.currentTarget);
-    const mobile = String(data.get("mobile") ?? "").trim();
-    const password = String(data.get("password") ?? "");
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const mobile = String(fd.get("mobile") ?? "").trim();
+    const password = String(fd.get("password") ?? "");
 
     if (!MOBILE_REGEX.test(mobile)) {
       setSavedNote("");
@@ -298,99 +217,86 @@ export default function DashboardClient() {
       setSavedNote("");
       return setFormError("Temporary password must be at least 8 characters.");
     }
-    if (
-      DEMO_USERS.some((u) => u.mobile === mobile) ||
-      team.some((u) => u.mobile === mobile)
-    ) {
+
+    const res = await apiCall("/api/dashboard/staff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mobile, password }),
+    });
+    if (res.error) {
       setSavedNote("");
-      return setFormError("That mobile number is already registered in users.");
+      return setFormError(res.error);
     }
 
     setFormError("");
-    setTeam((prev) => [
-      ...prev,
-      { id: Date.now(), shop_id: shop.id, mobile, role: "staff" },
-    ]);
-    setSavedNote(`Demo mode: added staff login ${mobile}.`);
-    e.currentTarget.reset();
+    setSavedNote(`Added staff account for ${mobile}.`);
+    form.reset();
   }
 
-  function handleRemoveStaff(userId) {
-    if (!isOwner) return;
-    setTeam((prev) => prev.filter((u) => !(u.id === userId && u.role === "staff")));
+  async function handleRemoveStaff(userId) {
+    const res = await apiCall(`/api/dashboard/staff/${userId}`, { method: "DELETE" });
+    if (res.error) setFormError(res.error);
+    else setFormError("");
   }
 
-  function handleSaveContact(e) {
+  async function handleSaveContact(e) {
     e.preventDefault();
-    if (!isOwner) return;
+    const fd = new FormData(e.currentTarget);
+    const phone = String(fd.get("phone") ?? "").trim();
+    const email = String(fd.get("email") ?? "").trim();
+    const opening_hours = String(fd.get("opening_hours") ?? "").trim();
 
-    const data = new FormData(e.currentTarget);
-    const phone = String(data.get("phone") ?? "").trim();
     if (!phone) {
       setSavedNote("");
       return setFormError("Public phone is required.");
     }
 
+    const res = await apiCall("/api/dashboard/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone, email, opening_hours }),
+    });
+    if (res.error) {
+      setSavedNote("");
+      return setFormError(res.error);
+    }
+
     setFormError("");
-    setShop((prev) => ({
-      ...prev,
-      phone,
-      email: String(data.get("email") ?? "").trim() || null,
-      opening_hours: String(data.get("opening_hours") ?? "").trim() || null,
-      updated_at: today,
-    }));
-    setSavedNote("Saved phone, email, and opening_hours (local preview).");
+    setSavedNote("Saved contact details.");
   }
 
   const lowStockCount = stock.filter(
     (i) => getNonExpiredQuantity(i.id, batches, today) <= 5
   ).length;
   const expiredBatchCount = batches.filter(
-    (b) => isBatchExpired(b, today) && b.quantity > 0
+    (b) => isBatchExpired(b, today) && Number(b.quantity) > 0
   ).length;
-  const verifiedLicences = licences.filter((l) => !!l.verified_at).length;
-  const unreadAlerts = notifications.filter(
-    (n) => n.read_at === null && team.some((m) => m.id === n.user_id)
-  ).length;
+  const verifiedLicences = licences.filter((l) => Boolean(l.verified_at)).length;
 
   return (
     <>
       <div className={styles.header}>
         <div>
           <span className={styles.kicker}>
-            Shop dashboard · {isOwner ? "Owner view" : "Staff view"}
+            Shop dashboard · {isOwner ? "Owner" : "Staff"} ({user.mobile})
           </span>
           <h1>{shop.name}</h1>
           <p className={styles.sub}>
             {shop.subdomain}.pharmio.in · {getShopTypeLabel(shop.type)} · Status:{" "}
-            <strong>{shop.status}</strong> · Stock activity:{" "}
-            {shop.stock_updated_at || "Never"}
+            <strong>{shop.status}</strong> · Last stock activity:{" "}
+            {formatShortDate(shop.stock_updated_at) || "Never"}
           </p>
         </div>
 
         <div className={styles.headerActions}>
-          <div className={styles.roleSwitch} role="group" aria-label="Preview user role">
-            <button
-              type="button"
-              className={isOwner ? styles.roleBtnActive : styles.roleBtn}
-              onClick={() => switchRole("owner")}
-            >
-              Owner
-            </button>
-            <button
-              type="button"
-              className={!isOwner ? styles.roleBtnActive : styles.roleBtn}
-              onClick={() => switchRole("staff")}
-            >
-              Staff
-            </button>
-          </div>
           <Link href="/notifications" className={styles.secondaryBtn}>
             Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ""}
           </Link>
-          <Link href={`/shops/${shop.subdomain}`} className={styles.secondaryBtn}>
-            View public shop page →
-          </Link>
+          {shop.status === "live" && (
+            <Link href={`/shops/${shop.subdomain}`} className={styles.secondaryBtn}>
+              View public shop page →
+            </Link>
+          )}
         </div>
       </div>
 
@@ -410,12 +316,11 @@ export default function DashboardClient() {
         <div>
           <strong style={{ display: "block", fontSize: "0.95rem" }}>
             {confirmed
-              ? `Weekly stock confirmed on ${shop.weekly_confirmed_at} — visible in public_stock`
-              : "Weekly stock confirmation overdue — hidden from public_stock"}
+              ? `Weekly stock confirmed on ${formatShortDate(shop.weekly_confirmed_at)} — visible to buyers`
+              : "Weekly stock confirmation overdue — hidden from public search"}
           </strong>
           <p className={styles.muted} style={{ marginTop: "0.2rem" }}>
-            Calls <code>confirm_weekly_stock()</code>. Billing updates{" "}
-            <code>stock_updated_at</code> only — billing alone does not count.
+            Confirm your stock once every 7 days so buyers see live availability (billing alone does not renew visibility).
           </p>
           {confirmNote && (
             <p className={styles.muted} style={{ marginTop: "0.25rem", color: "var(--success)", fontWeight: 700 }}>
@@ -430,23 +335,6 @@ export default function DashboardClient() {
         >
           Confirm weekly stock
         </button>
-      </div>
-
-      <div className={styles.demoBanner}>
-        {isOwner ? (
-          <>
-            <strong>Owner access:</strong> manage <code>stock_items</code>,{" "}
-            <code>stock_batches</code>, <code>create_sale()</code> billing,{" "}
-            <code>shops.(phone, email, opening_hours)</code>, and{" "}
-            <code>staff</code> accounts.
-          </>
-        ) : (
-          <>
-            <strong>Staff access:</strong> manage <code>stock_items</code>,{" "}
-            <code>stock_batches</code>, <code>create_sale()</code> billing, and
-            read-only shop/licence/pharmacist/QR views.
-          </>
-        )}
       </div>
 
       <div className={styles.stats}>
@@ -497,7 +385,6 @@ export default function DashboardClient() {
           stock={stock}
           batches={batches}
           saleItems={saleItems}
-          today={today}
           isHospital={isHospital}
           onAddStockItem={handleAddStockItem}
           onUpdateStockItem={handleUpdateStockItem}
@@ -519,7 +406,6 @@ export default function DashboardClient() {
           sales={sales}
           saleItems={saleItems}
           team={team}
-          today={today}
           onCreateSale={handleCreateSale}
         />
       )}

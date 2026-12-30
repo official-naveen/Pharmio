@@ -8,7 +8,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { formatCurrency, getShopTypeLabel } from "@/lib/schema";
+import { formatCurrency, formatShortDate, getShopTypeLabel } from "@/lib/schema";
 import QrPreviewIcon from "@/components/QrPreviewIcon";
 import styles from "./shop.module.css";
 
@@ -116,7 +116,7 @@ export default function ShopStorefront({
                 </span>
                 <span className={confirmed ? styles.heroPillFresh : styles.heroPillWarn}>
                   {confirmed
-                    ? `Stock confirmed ${shop.weekly_confirmed_at}`
+                    ? `Stock confirmed ${formatShortDate(shop.weekly_confirmed_at)}`
                     : "Weekly confirmation overdue"}
                 </span>
               </div>
@@ -157,7 +157,7 @@ export default function ShopStorefront({
                 {shop.opening_hours || "Call shop for timings"}
               </span>
               <span className={styles.infoSub}>
-                Stock updated: {shop.stock_updated_at || "Not updated"}
+                Stock updated: {formatShortDate(shop.stock_updated_at) || "Not updated"}
               </span>
             </div>
           </div>
@@ -261,7 +261,8 @@ export default function ShopStorefront({
               <h3>Live stock is temporarily hidden</h3>
               <p>
                 Compulsory weekly stock confirmation is missing or older than 7
-                days (last confirmed: <strong>{shop.weekly_confirmed_at || "Never"}</strong>).
+                days (last confirmed:{" "}
+                <strong>{formatShortDate(shop.weekly_confirmed_at) || "Never"}</strong>).
                 Call the shop to confirm availability.
               </p>
             </div>
@@ -355,10 +356,11 @@ export default function ShopStorefront({
                       <tbody>
                         {filteredStock.map((item) => {
                           const badge = stockBadge(item.quantity);
+                          const medicineHref = `/medicine/${encodeURIComponent(item.medicine_name)}`;
                           return (
-                            <tr key={item.id}>
+                            <tr key={`${item.medicine_name}-${item.company}-${item.pack}`}>
                               <td>
-                                <Link href={`/medicine/${item.id}`} className={styles.medName}>
+                                <Link href={medicineHref} className={styles.medName}>
                                   {item.medicine_name}
                                 </Link>
                                 {item.composition && (
@@ -395,7 +397,7 @@ export default function ShopStorefront({
                                 )}
                               </td>
                               <td style={{ textAlign: "right" }}>
-                                <Link href={`/medicine/${item.id}`} className={styles.compareLink}>
+                                <Link href={medicineHref} className={styles.compareLink}>
                                   Compare →
                                 </Link>
                               </td>
@@ -410,11 +412,15 @@ export default function ShopStorefront({
                   <div className={styles.mobileList}>
                     {filteredStock.map((item) => {
                       const badge = stockBadge(item.quantity);
+                      const medicineHref = `/medicine/${encodeURIComponent(item.medicine_name)}`;
                       return (
-                        <article key={item.id} className={styles.mobileCard}>
+                        <article
+                          key={`${item.medicine_name}-${item.company}-${item.pack}`}
+                          className={styles.mobileCard}
+                        >
                           <div className={styles.mobileTop}>
                             <div>
-                              <Link href={`/medicine/${item.id}`} className={styles.medName}>
+                              <Link href={medicineHref} className={styles.medName}>
                                 {item.medicine_name}
                               </Link>
                               <div className={styles.medSub}>
@@ -435,7 +441,7 @@ export default function ShopStorefront({
                                 {isHospital ? `MRP ${formatCurrency(item.mrp)}` : "MRP"}
                               </span>
                             </div>
-                            <Link href={`/medicine/${item.id}`} className={styles.compareLink}>
+                            <Link href={medicineHref} className={styles.compareLink}>
                               Compare →
                             </Link>
                           </div>
@@ -475,11 +481,11 @@ export default function ShopStorefront({
               </li>
               <li>
                 <span>Last confirmed</span>
-                <strong>{shop.weekly_confirmed_at || "Never"}</strong>
+                <strong>{formatShortDate(shop.weekly_confirmed_at) || "Never"}</strong>
               </li>
               <li>
                 <span>Last stock update</span>
-                <strong>{shop.stock_updated_at || "Never"}</strong>
+                <strong>{formatShortDate(shop.stock_updated_at) || "Never"}</strong>
               </li>
             </ul>
           </section>

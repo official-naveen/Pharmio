@@ -1,327 +1,206 @@
-// Platform admin console (users.role = 'admin', shop_id = NULL).
-// Gives admins full control over shop approvals/suspensions, shop metadata,
-// drug licences, pharmacist appointments, Counter QR codes, notify(), and daily_reminders().
+// Platform admin console backed by PostgreSQL via /api/admin/*.
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { DEMO_TODAY, daysSince, isStockOverdue } from "@/lib/schema";
-import {
-  appendNotification,
-  resetDemoState,
-  saveDemoState,
-  useDemoStore,
-} from "@/lib/demoStore";
 import AdminShopsTab from "./AdminShopsTab";
 import AdminNotifyTab from "./AdminNotifyTab";
 import styles from "../dashboard/workspace.module.css";
 
-const ADMIN_USER_ID = 1;
-
 export default function AdminClient() {
   const [tab, setTab] = useState("shops");
-  const state = useDemoStore();
+  const [loading, setLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState(200);
+  const [loadError, setLoadError] = useState("");
+  const [state, setState] = useState(null);
   const [banner, setBanner] = useState("");
 
-  function commit(nextState, message = "") {
-    saveDemoState(nextState);
-    if (message) setBanner(message);
+  const loadAdmin = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin", { cache: "no-store" });
+      setAuthStatus(res.status);
+      const json = await res.json();
+      if (!res.ok) {
+        setLoadError(json.error || "Unable to load admin console.");
+        return;
+      }
+      setLoadError("");
+      setState(json);
+    } catch {
+      setLoadError("Network error while loading admin console.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(loadAdmin, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadAdmin]);
+
+  if (loading) {
+    return <p className={styles.sub}>Loading admin console…</p>;
   }
 
-  // Approve, go live, or suspend a shop + mirror shop_status_notify() trigger
-  function handleSetShopStatus(shop, nextStatus) {
+  if (authStatus === 401) {
+    return (
+      <div className={styles.panel}>
+        <h2>Admin login required</h2>
+        <p className={styles.sub} style={{ marginBottom: "1rem" }}>
+          Sign in with a platform admin account to approve shops and send notifications.
+        </p>
+        <Link href="/login" className={styles.primaryBtn}>
+          Log in
+        </Link>
+      </div>
+    );
+  }
+
+  if (authStatus === 403) {
+    return (
+      <div className={styles.panel}>
+        <h2>Admin access only</h2>
+        <p className={styles.sub} style={{ marginBottom: "1rem" }}>
+          Your account is not a platform admin.
+        </p>
+        <Link href="/dashboard" className={styles.primaryBtn}>
+          Open shop dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  if (loadError || !state) {
+    return (
+      <div className={styles.panel}>
+        <p className={styles.error}>{loadError || "Unable to load admin data."}</p>
+      </div>
+    );
+  }
+
+  async function apiCall(url, options, successMessage) {
+    const res = await fetch(url, options);
+    const json = await res.json();
+    if (!res.ok) {
+      setBanner(json.error || "Action failed.");
+      return { error: json.error || "Action failed." };
+    }
+    await loadAdmin();
+    window.dispatchEvent(new Event("pharmio:notifications-changed"));
+    if (successMessage) setBanner(successMessage);
+    return json;
+  }
+
+  const handleSetShopStatus = (shop, nextStatus) => {
     if (shop.status === nextStatus) return;
-
-    let next = {
-      ...state,
-      shops: state.shops.map((s) =>
-        s.id === shop.id ? { ...s, status: nextStatus, updated_at: DEMO_TODAY } : s
-      ),
-    };
-
-    // Auto-issue QR code if going live and none exists yet
-    if (
-      nextStatus === "live" &&
-      !next.qrCodes.some((q) => q.shop_id === shop.id)
-    ) {
-      next.qrCodes = [
-        ...next.qrCodes,
-        {
-          shop_id: shop.id,
-          target_url: `https://${shop.subdomain}.pharmio.in`,
-          scan_count: 0,
-          created_at: DEMO_TODAY,
-        },
-      ];
-    }
-
-    let noteText = `Updated ${shop.name} status to "${nextStatus}".`;
-    if (nextStatus === "verified" || nextStatus === "live") {
-      const res = appendNotification(next, {
-        shopId: shop.id,
-        role: "owner",
-        type: "approval",
-        title: `Shop ${nextStatus}`,
-        body: `${shop.name} is now ${nextStatus}.`,
-      });
-      next = res.state;
-      noteText += ` Triggered approval notification (${res.sentCount} sent).`;
-    } else if (nextStatus === "suspended") {
-      const res = appendNotification(next, {
-        shopId: shop.id,
-        role: "owner",
-        type: "suspension",
-        title: "Shop suspended",
-        body: "Please contact support.",
-      });
-      next = res.state;
-      noteText += ` Triggered suspension notification (${res.sentCount} sent).`;
-    }
-
-    commit(next, noteText);
-  }
-
-  function handleUpdateShop(shopId, patch) {
-    const next = {
-      ...state,
-      shops: state.shops.map((s) =>
-        s.id === shopId ? { ...s, ...patch, updated_at: DEMO_TODAY } : s
-      ),
-    };
-    commit(next, `Saved updated details for ${patch.name}.`);
-  }
-
-  // Toggle licence verification (respects (verified_at IS NULL) = (verified_by IS NULL))
-  function handleToggleLicence(licenceId) {
-    const target = state.licences.find((l) => l.id === licenceId);
-    const next = {
-      ...state,
-      licences: state.licences.map((l) =>
-        l.id === licenceId
-          ? l.verified_at
-            ? { ...l, verified_at: null, verified_by: null }
-            : { ...l, verified_at: DEMO_TODAY, verified_by: ADMIN_USER_ID }
-          : l
-      ),
-    };
-    commit(
-      next,
-      target?.verified_at
-        ? `Revoked verification for ${target.licence_no}.`
-        : `Verified licence ${target?.licence_no}.`
+    return apiCall(
+      `/api/admin/shops/${shop.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      },
+      `Updated ${shop.name} status to "${nextStatus}".`
     );
-  }
+  };
 
-  function handleAddLicence(shopId, { form_type, licence_no, valid_until }) {
-    const nextId =
-      state.licences.reduce((m, l) => Math.max(m, l.id), 0) + 1;
-    const next = {
-      ...state,
-      licences: [
-        ...state.licences,
-        {
-          id: nextId,
-          shop_id: shopId,
-          form_type,
-          licence_no,
-          valid_until,
-          verified_at: DEMO_TODAY,
-          verified_by: ADMIN_USER_ID,
-        },
-      ],
-    };
-    commit(next, `Added and verified Form ${form_type} (${licence_no}).`);
-  }
-
-  function handleAddPharmacist(shopId, { name, registration_no, reg_valid_until }) {
-    const nextId =
-      state.pharmacists.reduce((m, p) => Math.max(m, p.id), 0) + 1;
-    const next = {
-      ...state,
-      pharmacists: [
-        ...state.pharmacists,
-        {
-          id: nextId,
-          shop_id: shopId,
-          name,
-          registration_no,
-          reg_valid_until,
-          photo_key: null,
-          consent_at: DEMO_TODAY,
-          active_from: DEMO_TODAY,
-          active_to: null,
-        },
-      ],
-    };
-    commit(next, `Appointed pharmacist ${name} (${registration_no}).`);
-  }
-
-  function handleEndPharmacist(pharmacistId) {
-    const next = {
-      ...state,
-      pharmacists: state.pharmacists.map((p) =>
-        p.id === pharmacistId ? { ...p, active_to: DEMO_TODAY } : p
-      ),
-    };
-    commit(next, "Ended pharmacist appointment (active_to set to today).");
-  }
-
-  function handleGenerateQr(shop) {
-    if (state.qrCodes.some((q) => q.shop_id === shop.id)) return;
-    const next = {
-      ...state,
-      qrCodes: [
-        ...state.qrCodes,
-        {
-          shop_id: shop.id,
-          target_url: `https://${shop.subdomain}.pharmio.in`,
-          scan_count: 0,
-          created_at: DEMO_TODAY,
-        },
-      ],
-    };
-    commit(next, `Issued Counter QR for ${shop.subdomain}.pharmio.in.`);
-  }
-
-  // Send custom or broadcast notification via notify()
-  function handleSendNotification({ target, type, channel, title, body, dedupeKey }) {
-    let next = state;
-    let totalSent = 0;
-
-    if (target === "all_owners") {
-      const res = appendNotification(next, {
-        shopId: null,
-        role: "owner",
-        type,
-        title,
-        body,
-        dedupeKey,
-        channel,
-      });
-      next = res.state;
-      totalSent = res.sentCount;
-    } else if (target === "live_owners") {
-      for (const s of state.shops.filter((x) => x.status === "live")) {
-        const res = appendNotification(next, {
-          shopId: s.id,
-          role: "owner",
-          type,
-          title,
-          body,
-          dedupeKey,
-          channel,
-        });
-        next = res.state;
-        totalSent += res.sentCount;
-      }
-    } else if (target === "all_admins") {
-      const res = appendNotification(next, {
-        shopId: null,
-        role: "admin",
-        type,
-        title,
-        body,
-        dedupeKey,
-        channel,
-      });
-      next = res.state;
-      totalSent = res.sentCount;
-    } else if (target.startsWith("shop:")) {
-      const shopId = Number(target.slice(5));
-      const res = appendNotification(next, {
-        shopId,
-        role: "owner",
-        type,
-        title,
-        body,
-        dedupeKey,
-        channel,
-      });
-      next = res.state;
-      totalSent = res.sentCount;
-    }
-
-    commit(
-      next,
-      totalSent > 0
-        ? `Sent "${title}" to ${totalSent} recipient(s) via ${channel.toUpperCase()}.`
-        : "No new notifications queued (duplicate dedupe_key or no matching users)."
+  const handleUpdateShop = (shopId, patch) =>
+    apiCall(
+      `/api/admin/shops/${shopId}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      },
+      `Saved updated details for ${patch.name}.`
     );
-  }
 
-  // Client mirror of daily_reminders() SQL function
-  function handleRunDailyReminders() {
-    let next = state;
-    let totalSent = 0;
-
-    for (const lic of state.licences) {
-      if (lic.valid_until && daysSince(DEMO_TODAY, lic.valid_until) <= 30) {
-        const res = appendNotification(next, {
-          shopId: lic.shop_id,
-          role: "owner",
-          type: "licence_expiry",
-          title: "Licence expiry",
-          body: `${lic.licence_no} valid until ${lic.valid_until}`,
-          dedupeKey: `lic:${lic.id}:${lic.valid_until}`,
-        });
-        next = res.state;
-        totalSent += res.sentCount;
-      }
-    }
-
-    for (const ph of state.pharmacists) {
-      if (
-        ph.active_to === null &&
-        ph.reg_valid_until &&
-        daysSince(DEMO_TODAY, ph.reg_valid_until) <= 30
-      ) {
-        const res = appendNotification(next, {
-          shopId: ph.shop_id,
-          role: "owner",
-          type: "pharmacist_expiry",
-          title: "Pharmacist registration expiry",
-          body: `${ph.name} valid until ${ph.reg_valid_until}`,
-          dedupeKey: `ph:${ph.id}:${ph.reg_valid_until}`,
-        });
-        next = res.state;
-        totalSent += res.sentCount;
-      }
-    }
-
-    for (const shop of state.shops) {
-      if (isStockOverdue(shop, DEMO_TODAY)) {
-        const res = appendNotification(next, {
-          shopId: shop.id,
-          role: "owner",
-          type: "stock_overdue",
-          title: "Update your stock",
-          body: "Weekly stock update is due.",
-          dedupeKey: "stock:2026-53",
-        });
-        next = res.state;
-        totalSent += res.sentCount;
-      }
-    }
-
-    commit(
-      next,
-      totalSent > 0
-        ? `daily_reminders() queued ${totalSent} new reminder(s).`
-        : "daily_reminders() ran: all due reminders are already queued (dedupe_key prevented duplicates)."
+  const handleToggleLicence = (licence) =>
+    apiCall(
+      `/api/admin/licences/${licence.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ verify: !licence.verified_at }),
+      },
+      licence.verified_at
+        ? `Revoked verification for ${licence.licence_no}.`
+        : `Verified licence ${licence.licence_no}.`
     );
-  }
 
-  function handleUpdateDelivery(notificationId, channel) {
-    const next = {
-      ...state,
-      deliveries: state.deliveries.map((d) =>
-        d.notification_id === notificationId && d.channel === channel
-          ? { ...d, status: "sent", attempts: d.attempts + 1, sent_at: DEMO_TODAY }
-          : d
-      ),
-    };
-    commit(next, `Marked ${channel.toUpperCase()} delivery #${notificationId} as sent.`);
-  }
+  const handleAddLicence = (shopId, fields) =>
+    apiCall(
+      "/api/admin/licences",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId, ...fields }),
+      },
+      `Added and verified Form ${fields.form_type} (${fields.licence_no}).`
+    );
+
+  const handleAddPharmacist = (shopId, fields) =>
+    apiCall(
+      "/api/admin/pharmacists",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId, ...fields }),
+      },
+      `Appointed pharmacist ${fields.name}.`
+    );
+
+  const handleEndPharmacist = (pharmacistId) =>
+    apiCall(
+      `/api/admin/pharmacists/${pharmacistId}`,
+      { method: "PATCH" },
+      "Ended pharmacist appointment."
+    );
+
+  const handleGenerateQr = (shop) =>
+    apiCall(
+      "/api/admin/qr",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shop_id: shop.id }),
+      },
+      `Issued Counter QR for ${shop.subdomain}.pharmio.in.`
+    );
+
+  const handleSendNotification = async (payload) => {
+    const res = await apiCall("/api/admin/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.error) {
+      setBanner(
+        res.sentCount > 0
+          ? `Sent "${payload.title}" to ${res.sentCount} recipient(s).`
+          : "No new notifications queued (duplicate dedupe_key or no matching users)."
+      );
+    }
+    return res;
+  };
+
+  const handleRunDailyReminders = () =>
+    apiCall(
+      "/api/admin/reminders",
+      { method: "POST" },
+      "Ran daily_reminders() across expiring licences, pharmacists, and overdue shops."
+    );
+
+  const handleUpdateDelivery = (notificationId, channel) =>
+    apiCall(
+      "/api/admin/deliveries",
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notification_id: notificationId, channel }),
+      },
+      `Marked ${channel.toUpperCase()} delivery #${notificationId} as sent.`
+    );
 
   const countBy = (status) => state.shops.filter((s) => s.status === status).length;
 
@@ -332,26 +211,14 @@ export default function AdminClient() {
           <span className={styles.kicker}>Platform admin console</span>
           <h1>Approvals, compliance &amp; notifications</h1>
           <p className={styles.sub}>
-            Full admin control over <code>shops</code>, <code>licences</code>,{" "}
-            <code>pharmacists</code>, <code>qr_codes</code>, and{" "}
-            <code>notify()</code>.
+            Signed in as admin ({state.user.mobile}).
           </p>
         </div>
 
         <div className={styles.headerActions}>
           <Link href="/notifications" className={styles.secondaryBtn}>
-            Open inbox ({state.notifications.filter((n) => n.read_at === null).length} unread)
+            Open inbox
           </Link>
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            onClick={() => {
-              resetDemoState();
-              setBanner("Reset all demo data back to defaults.");
-            }}
-          >
-            Reset demo data
-          </button>
         </div>
       </div>
 

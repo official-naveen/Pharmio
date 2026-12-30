@@ -1,11 +1,13 @@
-// Admin tab 2: Send notifications via notify(), run daily_reminders(),
-// and manage the outgoing notification_deliveries queue.
+// Admin tab 2: Send notifications via /api/admin/notify, run daily_reminders(),
+// and manage the notification_deliveries queue.
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   DELIVERY_CHANNELS,
   NOTIFICATION_TYPES,
+  formatShortDate,
   getNotificationTypeLabel,
 } from "@/lib/schema";
 import styles from "../dashboard/workspace.module.css";
@@ -29,18 +31,19 @@ export default function AdminNotifyTab({
   const [body, setBody] = useState("");
   const [dedupeKey, setDedupeKey] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const userMap = new Map(state.users.map((u) => [u.id, u]));
-  const shopMap = new Map(state.shops.map((s) => [s.id, s]));
+  const userMap = new Map(state.users.map((u) => [Number(u.id), u]));
+  const shopMap = new Map(state.shops.map((s) => [Number(s.id), s]));
 
-  function handleSend(e) {
+  async function handleSend(e) {
     e.preventDefault();
     if (!title.trim() || !body.trim()) {
       return setError("Notification title and message body are required.");
     }
 
-    setError("");
-    onSendNotification({
+    setBusy(true);
+    const res = await onSendNotification({
       target,
       type,
       channel,
@@ -48,6 +51,10 @@ export default function AdminNotifyTab({
       body: body.trim(),
       dedupeKey: dedupeKey.trim() || null,
     });
+    setBusy(false);
+
+    if (res?.error) return setError(res.error);
+    setError("");
     setTitle("");
     setBody("");
     setDedupeKey("");
@@ -55,15 +62,11 @@ export default function AdminNotifyTab({
 
   return (
     <>
-      {/* 1. Composer mirroring SQL notify(p_shop, p_role, p_type, p_title, p_body, p_key) */}
       <form className={styles.panel} onSubmit={handleSend} noValidate>
-        <h2>
-          Send notification (<code>notify()</code>)
-        </h2>
+        <h2>Send notification</h2>
         <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-          Send an announcement, approval/suspension notice, or compliance alert
-          to a specific shop, all owners, or platform admins. Sent items appear
-          immediately in <a href="/notifications" className={styles.link}>/notifications</a>.
+          Send an announcement, approval/suspension notice, or compliance alert.
+          Sent items appear in <Link href="/notifications" className={styles.link}>/notifications</Link>.
         </p>
 
         <div className={styles.formGrid}>
@@ -108,7 +111,7 @@ export default function AdminNotifyTab({
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Weekly stock confirmation reminder"
+              placeholder="Notification title"
             />
           </label>
 
@@ -117,7 +120,7 @@ export default function AdminNotifyTab({
             <input
               value={dedupeKey}
               onChange={(e) => setDedupeKey(e.target.value)}
-              placeholder="e.g. notice:2026-12"
+              placeholder="Optional key to prevent duplicate sends"
             />
           </label>
 
@@ -133,24 +136,22 @@ export default function AdminNotifyTab({
 
         {error && <p className={styles.error}>{error}</p>}
         <div className={styles.btnRow}>
-          <button type="submit" className={styles.primaryBtn}>
+          <button type="submit" className={styles.primaryBtn} disabled={busy}>
             Send notification
           </button>
           <button
             type="button"
             className={styles.secondaryBtn}
+            disabled={busy}
             onClick={onRunDailyReminders}
           >
-            Run daily_reminders() scan now
+            Run daily reminders scan
           </button>
         </div>
       </form>
 
-      {/* 2. Outgoing delivery queue */}
       <div className={styles.panel}>
-        <h2>
-          Sent notifications &amp; delivery queue (<code>notification_deliveries</code>)
-        </h2>
+        <h2>Sent notifications &amp; delivery queue</h2>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
@@ -163,70 +164,80 @@ export default function AdminNotifyTab({
               </tr>
             </thead>
             <tbody>
-              {state.notifications.map((note) => {
-                const user = userMap.get(note.user_id);
-                const shop = user?.shop_id ? shopMap.get(user.shop_id) : null;
-                const delivery = state.deliveries.find(
-                  (d) => d.notification_id === note.id
-                );
+              {state.notifications.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className={styles.muted}>
+                    No notifications sent yet.
+                  </td>
+                </tr>
+              ) : (
+                state.notifications.map((note) => {
+                  const user = userMap.get(Number(note.user_id));
+                  const shop = user?.shop_id ? shopMap.get(Number(user.shop_id)) : null;
+                  const delivery = state.deliveries.find(
+                    (d) => Number(d.notification_id) === Number(note.id)
+                  );
 
-                return (
-                  <tr key={note.id}>
-                    <td>
-                      <strong>{shop ? shop.name : "Platform Admin"}</strong>
-                      <div className={styles.muted}>
-                        {user ? `${user.mobile} (${user.role})` : `User #${note.user_id}`}
-                      </div>
-                      <div className={styles.muted}>{note.created_at}</div>
-                    </td>
-                    <td>
-                      <span className={styles.badgeTeal}>
-                        {getNotificationTypeLabel(note.type)}
-                      </span>
-                      <div style={{ marginTop: "0.28rem" }}>
-                        <strong>{note.title}</strong>
-                      </div>
-                    </td>
-                    <td>
-                      {note.body}
-                      {note.dedupe_key && (
+                  return (
+                    <tr key={note.id}>
+                      <td>
+                        <strong>{shop ? shop.name : "Platform Admin"}</strong>
                         <div className={styles.muted}>
-                          key: <code>{note.dedupe_key}</code>
+                          {user ? `${user.mobile} (${user.role})` : `User #${note.user_id}`}
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      {delivery ? (
-                        <>
-                          <span className={deliveryBadge(delivery.status)}>
-                            {delivery.channel.toUpperCase()} · {delivery.status}
-                          </span>
-                          <div className={styles.muted} style={{ marginTop: "0.25rem" }}>
-                            Attempts: {delivery.attempts}
-                            {delivery.sent_at ? ` · Sent ${delivery.sent_at}` : ""}
+                        <div className={styles.muted}>{formatShortDate(note.created_at)}</div>
+                      </td>
+                      <td>
+                        <span className={styles.badgeTeal}>
+                          {getNotificationTypeLabel(note.type)}
+                        </span>
+                        <div style={{ marginTop: "0.28rem" }}>
+                          <strong>{note.title}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        {note.body}
+                        {note.dedupe_key && (
+                          <div className={styles.muted}>
+                            key: <code>{note.dedupe_key}</code>
                           </div>
-                        </>
-                      ) : (
-                        <span className={styles.muted}>In-app only</span>
-                      )}
-                    </td>
-                    <td>
-                      {delivery && delivery.status !== "sent" ? (
-                        <button
-                          type="button"
-                          className={styles.secondaryBtn}
-                          style={{ padding: "0.26rem 0.6rem", fontSize: "0.75rem" }}
-                          onClick={() => onUpdateDelivery(note.id, delivery.channel)}
-                        >
-                          {delivery.status === "failed" ? "Retry & mark sent" : "Mark sent"}
-                        </button>
-                      ) : (
-                        <span className={styles.muted}>Delivered</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+                        )}
+                      </td>
+                      <td>
+                        {delivery ? (
+                          <>
+                            <span className={deliveryBadge(delivery.status)}>
+                              {delivery.channel.toUpperCase()} · {delivery.status}
+                            </span>
+                            <div className={styles.muted} style={{ marginTop: "0.25rem" }}>
+                              Attempts: {delivery.attempts}
+                              {delivery.sent_at
+                                ? ` · Sent ${formatShortDate(delivery.sent_at)}`
+                                : ""}
+                            </div>
+                          </>
+                        ) : (
+                          <span className={styles.muted}>In-app only</span>
+                        )}
+                      </td>
+                      <td>
+                        {delivery && delivery.status !== "sent" ? (
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            style={{ padding: "0.26rem 0.6rem", fontSize: "0.75rem" }}
+                            onClick={() => onUpdateDelivery(note.id, delivery.channel)}
+                          >
+                            {delivery.status === "failed" ? "Retry & mark sent" : "Mark sent"}
+                          </button>
+                        ) : (
+                          <span className={styles.muted}>Delivered</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

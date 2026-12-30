@@ -1,14 +1,12 @@
-// Client component for scroll-aware elevation, active route state, and mobile menu toggle
+// Client component for scroll-aware elevation, active route state, auth session, and notifications bell
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useDemoStore } from "@/lib/demoStore";
+import { usePathname, useRouter } from "next/navigation";
 import styles from "./Navbar.module.css";
 
-// Primary navigation items shown in both desktop header and mobile drawer
 const navLinks = [
   { href: "/search", label: "Find medicines" },
   { href: "/#popular", label: "Popular" },
@@ -41,12 +39,36 @@ function DesktopLinksWithActive() {
 }
 
 export default function Navbar() {
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const { notifications } = useDemoStore();
-  const unreadCount = notifications.filter((n) => n.read_at === null).length;
+  const [session, setSession] = useState({ user: null, unreadCount: 0 });
 
-  // Add elevated background/shadow once the page scrolls past the top edge
+  const refreshAuth = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = await res.json();
+      setSession({
+        user: json.user ?? null,
+        unreadCount: json.unreadCount ?? 0,
+      });
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(refreshAuth, 0);
+    window.addEventListener("pharmio:auth-changed", refreshAuth);
+    window.addEventListener("pharmio:notifications-changed", refreshAuth);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pharmio:auth-changed", refreshAuth);
+      window.removeEventListener("pharmio:notifications-changed", refreshAuth);
+    };
+  }, [refreshAuth]);
+
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
     onScroll();
@@ -54,7 +76,6 @@ export default function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Allow keyboard users to dismiss the mobile drawer with Escape
   useEffect(() => {
     if (!menuOpen) return;
     const onKeyDown = (e) => {
@@ -66,10 +87,21 @@ export default function Navbar() {
 
   const closeMenu = () => setMenuOpen(false);
 
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setSession({ user: null, unreadCount: 0 });
+    closeMenu();
+    router.push("/");
+    router.refresh();
+  }
+
+  const { user, unreadCount } = session;
+  const workspaceHref = user?.role === "admin" ? "/admin" : "/dashboard";
+  const workspaceLabel = user?.role === "admin" ? "Admin console" : "Dashboard";
+
   return (
     <header className={`${styles.header} ${scrolled ? styles.scrolled : ""}`}>
       <nav className={styles.nav} aria-label="Main navigation">
-        {/* Brand lockup: transparent teal mark sits cleanly on the light header */}
         <Link href="/" className={styles.brand} onClick={closeMenu}>
           <Image
             src="/images/pharmio-mark.png"
@@ -82,88 +114,109 @@ export default function Navbar() {
           <span className={styles.wordmark}>Pharmio</span>
         </Link>
 
-        {/* Desktop navigation links (usePathname isolated inside Suspense for Next.js 16 Cache Components) */}
         <Suspense fallback={<DesktopLinksList />}>
           <DesktopLinksWithActive />
         </Suspense>
 
-        {/* Desktop auth, notifications & shop registration CTAs */}
+        {/* Desktop actions */}
         <div className={styles.desktopActions}>
-          <Link
-            href="/notifications"
-            className={styles.bellLink}
-            aria-label={`Notifications (${unreadCount} unread)`}
-            title="Notifications"
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          {user && (
+            <Link
+              href="/notifications"
+              className={styles.bellLink}
+              aria-label={`Notifications (${unreadCount} unread)`}
+              title="Notifications"
             >
-              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-            </svg>
-            {unreadCount > 0 && (
-              <span className={styles.bellBadge}>
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            )}
-          </Link>
-          <Link href="/login" className={styles.loginLink}>
-            Log in
-          </Link>
-          <Link href="/signup" className={styles.cta}>
-            Register shop
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M5 12h14" />
-              <path d="m13 6 6 6-6 6" />
-            </svg>
-          </Link>
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              {unreadCount > 0 && (
+                <span className={styles.bellBadge}>
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              )}
+            </Link>
+          )}
+
+          {user ? (
+            <>
+              <Link href={workspaceHref} className={styles.cta}>
+                {workspaceLabel}
+              </Link>
+              <button
+                type="button"
+                className={styles.logoutBtn}
+                onClick={handleLogout}
+              >
+                Log out
+              </button>
+            </>
+          ) : (
+            <>
+              <Link href="/login" className={styles.loginLink}>
+                Log in
+              </Link>
+              <Link href="/signup" className={styles.cta}>
+                Register shop
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m13 6 6 6-6 6" />
+                </svg>
+              </Link>
+            </>
+          )}
         </div>
 
-        {/* Mobile notification bell + hamburger button */}
+        {/* Mobile controls */}
         <div className={styles.mobileControls}>
-          <Link
-            href="/notifications"
-            className={styles.bellLink}
-            aria-label={`Notifications (${unreadCount} unread)`}
-          >
-            <svg
-              width="19"
-              height="19"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          {user && (
+            <Link
+              href="/notifications"
+              className={styles.bellLink}
+              aria-label={`Notifications (${unreadCount} unread)`}
             >
-              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-            </svg>
-            {unreadCount > 0 && (
-              <span className={styles.bellBadge}>
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            )}
-          </Link>
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              {unreadCount > 0 && (
+                <span className={styles.bellBadge}>
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              )}
+            </Link>
+          )}
           <button
             type="button"
             className={styles.menuButton}
@@ -172,36 +225,36 @@ export default function Navbar() {
             aria-controls="mobile-nav-drawer"
             aria-label={menuOpen ? "Close menu" : "Open menu"}
           >
-          {menuOpen ? (
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          ) : (
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M4 7h16" />
-              <path d="M4 12h16" />
-              <path d="M4 17h16" />
-            </svg>
-          )}
+            {menuOpen ? (
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            ) : (
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M4 7h16" />
+                <path d="M4 12h16" />
+                <path d="M4 17h16" />
+              </svg>
+            )}
           </button>
         </div>
       </nav>
@@ -219,21 +272,40 @@ export default function Navbar() {
                 {item.label}
               </Link>
             ))}
-            <Link
-              href="/notifications"
-              className={styles.mobileLink}
-              onClick={closeMenu}
-            >
-              Notifications{unreadCount > 0 ? ` (${unreadCount})` : ""}
-            </Link>
+            {user && (
+              <Link
+                href="/notifications"
+                className={styles.mobileLink}
+                onClick={closeMenu}
+              >
+                Notifications{unreadCount > 0 ? ` (${unreadCount})` : ""}
+              </Link>
+            )}
           </div>
           <div className={styles.mobileActions}>
-            <Link href="/login" className={styles.mobileLogin} onClick={closeMenu}>
-              Log in
-            </Link>
-            <Link href="/signup" className={styles.mobileCta} onClick={closeMenu}>
-              Register shop
-            </Link>
+            {user ? (
+              <>
+                <Link href={workspaceHref} className={styles.mobileCta} onClick={closeMenu}>
+                  {workspaceLabel}
+                </Link>
+                <button
+                  type="button"
+                  className={styles.mobileLogin}
+                  onClick={handleLogout}
+                >
+                  Log out
+                </button>
+              </>
+            ) : (
+              <>
+                <Link href="/login" className={styles.mobileLogin} onClick={closeMenu}>
+                  Log in
+                </Link>
+                <Link href="/signup" className={styles.mobileCta} onClick={closeMenu}>
+                  Register shop
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -1,4 +1,5 @@
-// Login route backed by users.mobile and users.password_hash (auth wired later)
+// Login route backed by users.mobile and users.password_hash
+import { Suspense } from "react";
 import Link from "next/link";
 import LoginForm from "./LoginForm";
 import styles from "../auth.module.css";
@@ -15,7 +16,9 @@ export default function LoginPage() {
           <p>Sign in with your registered mobile number and password.</p>
         </div>
 
-        <LoginForm />
+        <Suspense fallback={null}>
+          <LoginForm />
+        </Suspense>
 
         <p className={styles.footerNote}>
           New pharmacy? <Link href="/signup">Register your shop</Link>

@@ -155,6 +155,21 @@
   background: var(--bg-subtle);
 }
 
+.logoutBtn {
+  padding: 0.52rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.logoutBtn:hover {
+  background: var(--bg-subtle);
+}
+
 .cta {
   display: inline-flex;
   align-items: center;

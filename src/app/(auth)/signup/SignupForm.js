@@ -1,10 +1,8 @@
-// Multi-step pharmacy registration form aligned to the PostgreSQL schema.
-// Frontend-only: validates against every DB CHECK constraint and displays the
-// structured payload ready to send to the backend once built.
+// Multi-step pharmacy registration form connected to POST /api/auth/signup.
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ACCOUNT_FIELDS,
   LICENCE_OPTIONS,
@@ -27,12 +25,14 @@ const makeLicenceRow = (key, form_type = "20") => ({
 });
 
 export default function SignupForm() {
+  const router = useRouter();
   const [step, setStep] = useState(0);
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [subdomainPreview, setSubdomainPreview] = useState("");
   const [licenceRows, setLicenceRows] = useState([makeLicenceRow(1, "20")]);
   const [nextKey, setNextKey] = useState(2);
-  const [payload, setPayload] = useState(null);
   const isLast = step === STEP_TITLES.length - 1;
 
   function updateLicenceRow(key, field, value) {
@@ -42,7 +42,6 @@ export default function SignupForm() {
   }
 
   function addLicenceRow() {
-    // Default new row to the next unused common licence form type
     const used = new Set(licenceRows.map((r) => r.form_type));
     const suggested =
       LICENCE_OPTIONS.find((o) => !used.has(o.value))?.value ?? "21";
@@ -54,7 +53,7 @@ export default function SignupForm() {
     setLicenceRows((prev) => prev.filter((row) => row.key !== key));
   }
 
-  function onSubmit(e) {
+  async function onSubmit(e) {
     e.preventDefault();
     const form = e.currentTarget;
     const data = new FormData(form);
@@ -66,6 +65,7 @@ export default function SignupForm() {
     else if (step === 3) found = validatePharmacist(data);
 
     setErrors(found);
+    setSubmitError("");
     const firstError = Object.keys(found)[0];
     if (firstError) {
       form.elements[firstError]?.focus?.();
@@ -77,92 +77,46 @@ export default function SignupForm() {
       return;
     }
 
-    // Build schema-shaped payload (password omitted from display preview)
-    const now = new Date().toISOString();
-    const photoFile = data.get("photo");
-    const certFile = data.get("certificate");
-
-    setPayload({
-      user: {
-        role: "owner",
-        mobile: String(data.get("mobile") ?? "").trim(),
-        password_hash: "[hashed on server]",
-      },
-      shop: {
-        subdomain: String(data.get("subdomain") ?? "").trim().toLowerCase(),
-        type: String(data.get("type") ?? "").trim(),
-        name: String(data.get("name") ?? "").trim(),
-        licence_holder: String(data.get("licence_holder") ?? "").trim(),
-        address: String(data.get("address") ?? "").trim(),
-        district: String(data.get("district") ?? "").trim(),
-        pincode: String(data.get("pincode") ?? "").trim(),
-        phone: String(data.get("phone") ?? "").trim(),
-        email: String(data.get("email") ?? "").trim() || null,
-        opening_hours: String(data.get("opening_hours") ?? "").trim() || null,
-        gstin: String(data.get("gstin") ?? "").trim().toUpperCase() || null,
-        status: "pending",
-        weekly_confirmed_at: null,
-      },
-      licences: licenceRows.map((row) => ({
-        form_type: row.form_type,
-        licence_no: row.licence_no.trim(),
-        valid_until: row.valid_until || null,
-        file_key: row.file?.name ? `[private upload: ${row.file.name}]` : null,
-      })),
-      pharmacist: {
-        name: String(data.get("pharmacist_name") ?? "").trim(),
-        registration_no: String(data.get("registration_no") ?? "").trim(),
-        reg_valid_until: String(data.get("reg_valid_until") ?? "").trim() || null,
-        photo_key: photoFile?.size ? `[upload: ${photoFile.name}]` : null,
-        certificate_key: certFile?.size
-          ? `[private upload: ${certFile.name}]`
-          : null,
-        consent_at: now,
-        active_from: String(data.get("active_from") ?? "").trim(),
-        active_to: String(data.get("active_to") ?? "").trim() || null,
-      },
-    });
-  }
-
-  if (payload) {
-    return (
-      <div className={styles.done} role="status">
-        <span className={styles.doneBadge}>Preview ready</span>
-        <h2>Registration form validated</h2>
-        <p className={styles.doneCopy}>
-          Backend submission is not connected yet, so nothing was saved. When
-          connected, creating the <code>owner</code> row triggers{" "}
-          <code>users_owner</code> to notify admins (<code>type = &apos;registration&apos;</code>)
-          and your server role can create the matching <code>qr_codes</code> row
-          for <code>https://{payload.shop.subdomain}.pharmio.in</code>. Once the
-          shop goes live, confirm stock weekly via <code>confirm_weekly_stock()</code>{" "}
-          so items appear in <code>public_stock</code>.
-        </p>
-        <pre className={styles.payloadBox}>
-          {JSON.stringify(payload, null, 2)}
-        </pre>
-        <div className={styles.doneActions}>
-          <button
-            type="button"
-            className={styles.back}
-            onClick={() => {
-              setPayload(null);
-              setStep(0);
-            }}
-          >
-            Edit again
-          </button>
-          <Link href="/dashboard" className={styles.next}>
-            Preview dashboard
-          </Link>
-        </div>
-      </div>
+    // Attach structured licences metadata + files and submit to /api/auth/signup
+    data.set(
+      "licences_json",
+      JSON.stringify(
+        licenceRows.map((row) => ({
+          form_type: row.form_type,
+          licence_no: row.licence_no.trim(),
+          valid_until: row.valid_until || null,
+        }))
+      )
     );
+    licenceRows.forEach((row, idx) => {
+      if (row.file && row.file.size > 0) {
+        data.set(`licence_file_${idx}`, row.file);
+      }
+    });
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        body: data,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setSubmitError(json.error || "Registration failed.");
+        return;
+      }
+      window.dispatchEvent(new Event("pharmio:auth-changed"));
+      router.push("/dashboard");
+      router.refresh();
+    } catch {
+      setSubmitError("Network error while submitting registration.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
     <form onSubmit={onSubmit} noValidate>
-      {/* Clickable step rail (allows jumping back to already-visited steps) */}
       <ol className={styles.stepper} aria-label="Registration steps">
         {STEP_TITLES.map((title, i) => (
           <li key={title}>
@@ -189,24 +143,15 @@ export default function SignupForm() {
       </p>
       <progress className={styles.bar} value={step + 1} max={STEP_TITLES.length} />
 
-      {/* Step 0: users */}
       <fieldset hidden={step !== 0} className={styles.grid}>
         <legend>Account login</legend>
-        <p className={styles.tableNote}>
-          Maps to <code>users</code> (<code>role: &apos;owner&apos;</code>).
-        </p>
         {ACCOUNT_FIELDS.map((d) => (
           <Field key={d.name} d={d} error={errors[d.name]} />
         ))}
       </fieldset>
 
-      {/* Step 1: shops */}
       <fieldset hidden={step !== 1} className={styles.grid}>
         <legend>Shop profile</legend>
-        <p className={styles.tableNote}>
-          Maps to <code>shops</code> (<code>status</code> starts as{" "}
-          <code>&apos;pending&apos;</code> until admin verification).
-        </p>
         {SHOP_FIELDS.map((d) => (
           <Field
             key={d.name}
@@ -226,14 +171,8 @@ export default function SignupForm() {
         ))}
       </fieldset>
 
-      {/* Step 2: licences[] (supports multiple rows per shop) */}
       <fieldset hidden={step !== 2} className={styles.stack}>
         <legend>Drug licences</legend>
-        <p className={styles.tableNote}>
-          Maps to <code>licences</code> (one row per form — e.g. Form 20, 21,
-          20B, 21B). Unique per <code>(form_type, licence_no)</code>.
-        </p>
-
         {licenceRows.map((row, idx) => {
           const prefix = `lic_${row.key}_`;
           return (
@@ -361,23 +300,25 @@ export default function SignupForm() {
         </button>
       </fieldset>
 
-      {/* Step 3: pharmacists */}
       <fieldset hidden={step !== 3} className={styles.grid}>
         <legend>Registered pharmacist &amp; consent</legend>
-        <p className={styles.tableNote}>
-          Maps to <code>pharmacists</code> (<code>active_to</code> left blank
-          means currently appointed).
-        </p>
         {PHARMACIST_FIELDS.map((d) => (
           <Field key={d.name} d={d} error={errors[d.name]} />
         ))}
       </fieldset>
+
+      {submitError && (
+        <p className={styles.error} style={{ marginTop: "0.75rem" }}>
+          {submitError}
+        </p>
+      )}
 
       <div className={styles.actions}>
         {step > 0 && (
           <button
             type="button"
             className={styles.back}
+            disabled={submitting}
             onClick={() => {
               setErrors({});
               setStep((s) => s - 1);
@@ -386,8 +327,12 @@ export default function SignupForm() {
             Back
           </button>
         )}
-        <button type="submit" className={styles.next}>
-          {isLast ? "Submit for verification" : "Continue"}
+        <button type="submit" className={styles.next} disabled={submitting}>
+          {submitting
+            ? "Submitting..."
+            : isLast
+            ? "Submit for verification"
+            : "Continue"}
         </button>
       </div>
     </form>

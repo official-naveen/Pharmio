@@ -1,41 +1,33 @@
-// Medicine comparison page backed by public_stock + public_shops views
+// Medicine price & stock comparison page backed by PostgreSQL public_stock + public_shops.
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  formatCurrency,
-  getPublicShops,
-  getPublicStock,
-  getShopTypeLabel,
-} from "@/lib/schema";
+import { fetchMedicineComparison } from "@/lib/publicQueries";
+import { formatCurrency, formatShortDate, getShopTypeLabel } from "@/lib/schema";
 import styles from "../../search/discovery.module.css";
 
 export const metadata = { title: "Medicine comparison" };
 
 async function MedicineDetails({ params }) {
-  // Next.js 16 passes dynamic route params as a Promise
   const { id } = await params;
-  const publicStock = getPublicStock();
-  const item = publicStock.find((s) => String(s.id) === String(id));
+  const result = await fetchMedicineComparison(id);
 
-  if (!item) {
+  if (!result.configured) {
+    return (
+      <main className={styles.page}>
+        <div className={styles.empty}>
+          Database is not configured. Set <code>DATABASE_URL</code> and run{" "}
+          <code>npm run db:init</code>.
+        </div>
+      </main>
+    );
+  }
+
+  if (result.offers.length === 0) {
     notFound();
   }
 
-  const liveShops = new Map(getPublicShops().map((s) => [s.id, s]));
-
-  // Compare every live pharmacy listing sharing the same medicine_name
-  const offers = publicStock
-    .filter(
-      (row) => row.medicine_name.toLowerCase() === item.medicine_name.toLowerCase()
-    )
-    .map((row) => ({ row, shop: liveShops.get(row.shop_id) }))
-    .filter((entry) => !!entry.shop)
-    .sort(
-      (a, b) =>
-        (a.row.sale_price ?? a.row.mrp ?? Number.MAX_SAFE_INTEGER) -
-        (b.row.sale_price ?? b.row.mrp ?? Number.MAX_SAFE_INTEGER)
-    );
+  const first = result.offers[0];
 
   return (
     <main className={styles.page}>
@@ -44,20 +36,13 @@ async function MedicineDetails({ params }) {
       </Link>
 
       <div className={styles.header}>
-        <span className={styles.kicker}>public_stock comparison</span>
-        <h1>{item.medicine_name}</h1>
+        <span className={styles.kicker}>Price &amp; stock comparison</span>
+        <h1>{result.medicineName}</h1>
         <p className={styles.subtitle}>
-          {item.composition || "Composition not listed"} · {item.company}
-          {item.pack ? ` · ${item.pack}` : ""}
+          {first.composition || "Composition not listed"} · Comparing{" "}
+          {result.offers.length} live listing
+          {result.offers.length === 1 ? "" : "s"}
         </p>
-      </div>
-
-      <div className={styles.demoBanner}>
-        Mirrors the updated <code>public_stock</code> SQL view: quantities sum{" "}
-        <strong>non-expired batches only</strong>, overdue shops (&gt;7 days
-        since <code>weekly_confirmed_at</code>) are hidden, and{" "}
-        <code>purchase_price</code> / <code>sale_price</code> are returned only
-        when <code>shops.type = &apos;hospital&apos;</code>.
       </div>
 
       <div className={styles.tableWrap}>
@@ -75,17 +60,17 @@ async function MedicineDetails({ params }) {
             </tr>
           </thead>
           <tbody>
-            {offers.map(({ row, shop }) => (
-              <tr key={row.id}>
+            {result.offers.map((row) => (
+              <tr key={`${row.shop_id}-${row.company}-${row.pack}`}>
                 <td>
-                  <Link href={`/shops/${shop.subdomain}`} className={styles.shopLink}>
-                    {shop.name}
+                  <Link href={`/shops/${row.shop_subdomain}`} className={styles.shopLink}>
+                    {row.shop_name}
                   </Link>
                   <div className={styles.meta}>
-                    {shop.district} — {shop.pincode}
+                    {row.shop_district} — {row.shop_pincode}
                   </div>
                 </td>
-                <td>{getShopTypeLabel(shop.type)}</td>
+                <td>{getShopTypeLabel(row.shop_type)}</td>
                 <td>
                   {row.company}
                   {row.pack ? <div className={styles.meta}>{row.pack}</div> : null}
@@ -104,7 +89,7 @@ async function MedicineDetails({ params }) {
                 <td>
                   <strong>{formatCurrency(row.sale_price)}</strong>
                 </td>
-                <td>{row.updated_at}</td>
+                <td>{formatShortDate(row.updated_at)}</td>
               </tr>
             ))}
           </tbody>

@@ -1,4 +1,4 @@
-// Client password-reset form keyed to users.mobile (since users table has no email column)
+// Password reset request form posting to POST /api/auth/forgot-password.
 "use client";
 
 import { useState } from "react";
@@ -7,22 +7,40 @@ import styles from "../auth.module.css";
 
 export default function ForgotPasswordForm() {
   const [error, setError] = useState("");
-  const [sentTo, setSentTo] = useState("");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  function onSubmit(e) {
+  async function onSubmit(e) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const mobile = String(data.get("mobile") ?? "").trim();
 
     if (!MOBILE_REGEX.test(mobile)) {
       setError("Enter a valid 10-digit registered mobile number.");
-      setSentTo("");
+      setMessage("");
       return;
     }
 
     setError("");
-    // Backend will send an SMS OTP to users.mobile to reset password_hash
-    setSentTo(mobile);
+    setMessage("");
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Failed to process request.");
+        return;
+      }
+      setMessage(json.message);
+    } catch {
+      setError("Network error while sending request.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -39,18 +57,17 @@ export default function ForgotPasswordForm() {
           aria-describedby="reset-note"
         />
         <small id="reset-note" className={error ? styles.error : styles.hint}>
-          {error || "Accounts are identified by users.mobile, not email."}
+          {error || "Enter the mobile number linked to your account."}
         </small>
       </div>
 
-      <button type="submit" className={styles.submit}>
-        Send reset code
+      <button type="submit" className={styles.submit} disabled={loading}>
+        {loading ? "Sending..." : "Request password reset"}
       </button>
 
-      {sentTo && (
+      {message && (
         <div className={styles.notice} role="status">
-          Demo mode: if <strong>{sentTo}</strong> exists in <code>users</code>,
-          an OTP reset link would be sent here once the backend is connected.
+          {message}
         </div>
       )}
     </form>

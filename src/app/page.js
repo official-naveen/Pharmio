@@ -1,9 +1,9 @@
-// Home landing page (Server Component) — search entry, example comparison, categories, and shop CTA
+// Home landing page (Server Component) — search entry, example comparison card, categories, and shop CTA
 import Image from "next/image";
 import Link from "next/link";
+import QrPreviewIcon from "@/components/QrPreviewIcon";
 import styles from "./page.module.css";
 
-// Quick-search chips shown beneath the hero search bar (update to match catalog records)
 const commonSearches = [
   "Paracetamol",
   "Cetirizine",
@@ -11,7 +11,7 @@ const commonSearches = [
   "Pantoprazole",
 ];
 
-// Example preview data only — clearly labeled in the UI
+// Example preview card shown in the hero section
 const sampleShops = [
   {
     initial: "A",
@@ -42,7 +42,6 @@ const sampleShops = [
   },
 ];
 
-// Popular medicine category cards linking directly to pre-filled search results
 const popularCategories = [
   {
     title: "Fever & Pain",
@@ -122,7 +121,6 @@ const popularCategories = [
   },
 ];
 
-// Three-step buyer workflow displayed in the "How it works" band
 const steps = [
   {
     number: "01",
@@ -138,7 +136,7 @@ const steps = [
   {
     number: "02",
     title: "Compare nearby shops",
-    text: "View unit prices and stock status side by side so you know where to go first.",
+    text: "View MRP or hospital sale prices and non-expired stock side by side before stepping out.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M3 3v18h18" />
@@ -161,12 +159,11 @@ const steps = [
   },
 ];
 
-// Platform value cards covering both buyer and pharmacy-owner benefits
 const features = [
   {
     tag: "For buyers",
-    title: "Transparent unit pricing",
-    text: "Compare prices per tablet or unit across shops, making it easy to spot fair value before you step out.",
+    title: "Transparent pricing",
+    text: "Compare MRP across retail pharmacies and hospital pharmacy prices side by side before visiting.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M12 2v20" />
@@ -176,8 +173,8 @@ const features = [
   },
   {
     tag: "For buyers",
-    title: "Real-time stock clarity",
-    text: "Skip calling around town. Check whether a medicine is listed as available right from your phone.",
+    title: "Weekly-confirmed live stock",
+    text: "Only non-expired batch quantities from pharmacies that confirmed their inventory within the last 7 days are listed.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
@@ -188,7 +185,7 @@ const features = [
   {
     tag: "For pharmacies",
     title: "Your own shop subdomain",
-    text: "Every approved pharmacy gets a clean, public storefront page to showcase available inventory.",
+    text: "Every approved pharmacy gets a public storefront displaying verified licences, appointed pharmacists, and stock.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M3 9l2.45-4.9A2 2 0 0 1 7.24 3h9.52a2 2 0 0 1 1.8 1.1L21 9" />
@@ -199,8 +196,8 @@ const features = [
   },
   {
     tag: "For pharmacies",
-    title: "Counter QR code & licence tracking",
-    text: "Manage stock quantities, MRP and sale prices, drug licences, and pharmacist validity from one dashboard with a counter QR page.",
+    title: "Batch billing & PDF invoices",
+    text: "Track batch expiry dates, issue sequential bills, and print A4 or 80mm thermal invoices directly from your dashboard.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -214,11 +211,10 @@ const features = [
   },
 ];
 
-// Bullet highlights inside the pharmacy owner signup callout
 const ownerPerks = [
   "Unique public shop page on its own subdomain",
   "Printable counter QR code for walk-in customers",
-  "Simple stock quantity, MRP, and sale price dashboard",
+  "Batch-level inventory, billing, and PDF invoice generation",
 ];
 
 export default function HomePage() {
@@ -306,7 +302,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Preview Comparison Card */}
+          {/* Preview Comparison Card (Shop A / B / C example) */}
           <div className={styles.previewWrap}>
             <div className={styles.previewCard}>
               <div className={styles.cardHeader}>
@@ -338,13 +334,9 @@ export default function HomePage() {
                       </span>
                       <div>
                         <div className={styles.shopNameLine}>
-                          <strong className={styles.shopName}>
-                            {item.shop}
-                          </strong>
+                          <strong className={styles.shopName}>{item.shop}</strong>
                           {item.lowest && (
-                            <span className={styles.lowestBadge}>
-                              Lowest price
-                            </span>
+                            <span className={styles.lowestBadge}>Lowest price</span>
                           )}
                         </div>
                         <div className={styles.shopMeta}>
@@ -372,14 +364,13 @@ export default function HomePage() {
 
               <div className={styles.cardFooter}>
                 <span>Sample savings: up to 27% lower at Shop A</span>
-                <span className={styles.cardFooterNote}>Demo data</span>
+                <span className={styles.cardFooterNote}>Example preview</span>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Value strip */}
       <section className={styles.valueStrip} aria-label="Platform highlights">
         <div className={styles.valueInner}>
           <div className={styles.valueItem}>
@@ -401,8 +392,8 @@ export default function HomePage() {
               </svg>
             </span>
             <div>
-              <strong>Shop-verified stock</strong>
-              <span>Inventory updated directly by pharmacies</span>
+              <strong>Licence-verified stores</strong>
+              <span>Drug licences &amp; pharmacists checked before going live</span>
             </div>
           </div>
           <div className={styles.valueItem}>
@@ -422,7 +413,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Popular categories */}
       <section id="popular" className={styles.section}>
         <div className={styles.sectionHeader}>
           <div>
@@ -445,9 +435,7 @@ export default function HomePage() {
               href={`/search?q=${encodeURIComponent(cat.query)}`}
               className={styles.categoryCard}
             >
-              <span
-                className={`${styles.categoryIcon} ${styles[`tone_${cat.tone}`]}`}
-              >
+              <span className={`${styles.categoryIcon} ${styles[`tone_${cat.tone}`]}`}>
                 {cat.icon}
               </span>
               <div className={styles.categoryBody}>
@@ -473,14 +461,11 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* How it works */}
       <section id="how-it-works" className={styles.sectionBand}>
         <div className={styles.sectionInner}>
           <div className={styles.centerHeader}>
             <p className={styles.sectionKicker}>How it works</p>
-            <h2 className={styles.sectionTitle}>
-              From search to counter in three steps
-            </h2>
+            <h2 className={styles.sectionTitle}>From search to counter in three steps</h2>
             <p className={styles.sectionSub}>
               Skip calling multiple pharmacies. Compare what is in stock and
               what it costs in one quick search.
@@ -502,7 +487,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Features */}
       <section id="features" className={styles.section}>
         <div className={styles.centerHeader}>
           <p className={styles.sectionKicker}>Why Pharmio</p>
@@ -525,7 +509,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Shop owner CTA */}
       <section id="for-shops" className={styles.ownerSection}>
         <div className={styles.ownerCard}>
           <div className={styles.ownerGlow} aria-hidden="true" />
@@ -546,7 +529,7 @@ export default function HomePage() {
             <h2>Bring your pharmacy online in minutes</h2>
             <p>
               Give nearby buyers an easy way to find what you carry—and manage
-              stock quantities, prices, licences, and pharmacists without clutter.
+              batches, billing, invoices, licences, and pharmacists in one place.
             </p>
 
             <ul className={styles.ownerPerks}>
@@ -574,7 +557,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Mini QR storefront mockup */}
           <div className={styles.qrShowcase} aria-hidden="true">
             <div className={styles.qrCard}>
               <div className={styles.qrBar}>
@@ -583,24 +565,7 @@ export default function HomePage() {
               </div>
               <div className={styles.qrBody}>
                 <div className={styles.qrBox}>
-                  <svg width="86" height="86" viewBox="0 0 64 64" fill="none">
-                    <rect x="4" y="4" width="20" height="20" rx="3" stroke="#026872" strokeWidth="4" />
-                    <rect x="10" y="10" width="8" height="8" rx="1" fill="#026872" />
-                    <rect x="40" y="4" width="20" height="20" rx="3" stroke="#026872" strokeWidth="4" />
-                    <rect x="46" y="10" width="8" height="8" rx="1" fill="#026872" />
-                    <rect x="4" y="40" width="20" height="20" rx="3" stroke="#026872" strokeWidth="4" />
-                    <rect x="10" y="46" width="8" height="8" rx="1" fill="#026872" />
-                    <rect x="30" y="6" width="5" height="5" rx="1" fill="#026872" />
-                    <rect x="30" y="16" width="5" height="9" rx="1" fill="#fd6364" />
-                    <rect x="6" y="30" width="9" height="5" rx="1" fill="#026872" />
-                    <rect x="20" y="30" width="14" height="5" rx="1" fill="#026872" />
-                    <rect x="40" y="30" width="7" height="5" rx="1" fill="#fd6364" />
-                    <rect x="52" y="30" width="8" height="8" rx="1" fill="#026872" />
-                    <rect x="30" y="40" width="8" height="8" rx="1" fill="#026872" />
-                    <rect x="44" y="43" width="6" height="6" rx="1" fill="#026872" />
-                    <rect x="54" y="44" width="6" height="16" rx="1" fill="#026872" />
-                    <rect x="30" y="53" width="18" height="7" rx="1" fill="#026872" />
-                  </svg>
+                  <QrPreviewIcon size={86} />
                 </div>
                 <p className={styles.qrCaption}>Scan at the counter</p>
                 <span className={styles.qrSub}>

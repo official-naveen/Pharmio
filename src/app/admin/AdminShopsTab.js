@@ -1,15 +1,15 @@
-// Admin tab 1: Shop approvals, detail editing, licence verification,
+// Admin tab 1: Shop approvals, metadata editing, licence verification,
 // pharmacist appointment management, and Counter QR generation.
 "use client";
 
 import { useState } from "react";
 import Link from "next/link";
 import {
-  DEMO_TODAY,
   LICENCE_FORM_TYPES,
   PINCODE_REGEX,
   SHOP_STATUSES,
   SHOP_TYPES,
+  formatShortDate,
   getShopTypeLabel,
   isStockOverdue,
   isValidGstin,
@@ -53,7 +53,7 @@ export default function AdminShopsTab({
       .includes(q);
   });
 
-  function handleSaveShopEdit(e, shopId) {
+  async function handleSaveShopEdit(e, shopId) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const name = String(data.get("name") ?? "").trim();
@@ -71,9 +71,6 @@ export default function AdminShopsTab({
     if (!isValidSubdomain(subdomain)) {
       return setFormError("Invalid or reserved subdomain.");
     }
-    if (state.shops.some((s) => s.id !== shopId && s.subdomain === subdomain)) {
-      return setFormError("Subdomain is already used by another shop.");
-    }
     if (!PINCODE_REGEX.test(pincode)) {
       return setFormError("Pincode must be 6 digits.");
     }
@@ -81,8 +78,7 @@ export default function AdminShopsTab({
       return setFormError("Invalid 15-character GSTIN.");
     }
 
-    setFormError("");
-    onUpdateShop(shopId, {
+    const res = await onUpdateShop(shopId, {
       name,
       type,
       subdomain,
@@ -92,35 +88,31 @@ export default function AdminShopsTab({
       pincode,
       gstin,
     });
+    if (res?.error) return setFormError(res.error);
+    setFormError("");
     setEditingShopId(null);
   }
 
-  function handleAddLicenceSubmit(e, shopId) {
+  async function handleAddLicenceSubmit(e, shopId) {
     e.preventDefault();
-    const data = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const data = new FormData(form);
     const form_type = String(data.get("form_type") ?? "").trim();
     const licence_no = String(data.get("licence_no") ?? "").trim();
     const valid_until = String(data.get("valid_until") ?? "").trim() || null;
 
     if (!licence_no) return setFormError("Licence number is required.");
-    if (
-      state.licences.some(
-        (l) =>
-          l.form_type === form_type &&
-          l.licence_no.toLowerCase() === licence_no.toLowerCase()
-      )
-    ) {
-      return setFormError("Duplicate (form_type, licence_no).");
-    }
 
+    const res = await onAddLicence(shopId, { form_type, licence_no, valid_until });
+    if (res?.error) return setFormError(res.error);
     setFormError("");
-    onAddLicence(shopId, { form_type, licence_no, valid_until });
-    e.currentTarget.reset();
+    form.reset();
   }
 
-  function handleAddPharmacistSubmit(e, shopId) {
+  async function handleAddPharmacistSubmit(e, shopId) {
     e.preventDefault();
-    const data = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const data = new FormData(form);
     const name = String(data.get("name") ?? "").trim();
     const registration_no = String(data.get("registration_no") ?? "").trim();
     const reg_valid_until = String(data.get("reg_valid_until") ?? "").trim() || null;
@@ -129,17 +121,17 @@ export default function AdminShopsTab({
       return setFormError("Pharmacist name and registration number are required.");
     }
 
+    const res = await onAddPharmacist(shopId, { name, registration_no, reg_valid_until });
+    if (res?.error) return setFormError(res.error);
     setFormError("");
-    onAddPharmacist(shopId, { name, registration_no, reg_valid_until });
-    e.currentTarget.reset();
+    form.reset();
   }
 
-  const editingShop = state.shops.find((s) => s.id === editingShopId) ?? null;
-  const managedShop = state.shops.find((s) => s.id === manageShopId) ?? null;
+  const editingShop = state.shops.find((s) => Number(s.id) === Number(editingShopId)) ?? null;
+  const managedShop = state.shops.find((s) => Number(s.id) === Number(manageShopId)) ?? null;
 
   return (
     <>
-      {/* Status filter pills + quick search */}
       <div className={styles.tabs} role="tablist" aria-label="Filter shops by status">
         {STATUS_FILTERS.map((f) => (
           <button
@@ -171,7 +163,6 @@ export default function AdminShopsTab({
         />
       </div>
 
-      {/* Shops table */}
       <div className={styles.tableWrap}>
         <table className={styles.table}>
           <thead>
@@ -185,203 +176,244 @@ export default function AdminShopsTab({
             </tr>
           </thead>
           <tbody>
-            {visibleShops.map((shop) => {
-              const shopLicences = state.licences.filter((l) => l.shop_id === shop.id);
-              const activePh = state.pharmacists.find(
-                (p) => p.shop_id === shop.id && p.active_to === null
-              );
-              const qr = state.qrCodes.find((q) => q.shop_id === shop.id);
-              const overdue = isStockOverdue(shop, DEMO_TODAY);
-              const publicVisible =
-                shop.status === "live" && isWeeklyStockConfirmed(shop, DEMO_TODAY);
+            {visibleShops.length === 0 ? (
+              <tr>
+                <td colSpan={6} className={styles.muted}>
+                  No pharmacies match the current filter.
+                </td>
+              </tr>
+            ) : (
+              visibleShops.map((shop) => {
+                const shopLicences = state.licences.filter(
+                  (l) => Number(l.shop_id) === Number(shop.id)
+                );
+                const activePh = state.pharmacists.find(
+                  (p) => Number(p.shop_id) === Number(shop.id) && p.active_to === null
+                );
+                const qr = state.qrCodes.find((q) => Number(q.shop_id) === Number(shop.id));
+                const overdue = isStockOverdue(shop);
+                const publicVisible =
+                  shop.status === "live" && isWeeklyStockConfirmed(shop);
 
-              return (
-                <tr key={shop.id}>
-                  <td>
-                    <Link href={`/shops/${shop.subdomain}`} className={styles.link}>
-                      {shop.name}
-                    </Link>
-                    <div className={styles.muted}>{shop.subdomain}.pharmio.in</div>
-                    <div className={styles.muted}>
-                      {shop.district} — {shop.pincode}
-                    </div>
-                    {qr ? (
+                return (
+                  <tr key={shop.id}>
+                    <td>
+                      {shop.status === "live" ? (
+                        <Link href={`/shops/${shop.subdomain}`} className={styles.link}>
+                          {shop.name}
+                        </Link>
+                      ) : (
+                        <strong>{shop.name}</strong>
+                      )}
+                      <div className={styles.muted}>{shop.subdomain}.pharmio.in</div>
                       <div className={styles.muted}>
-                        QR active · <strong>{qr.scan_count}</strong> scans
+                        {shop.district} — {shop.pincode}
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        style={{ marginTop: "0.3rem", padding: "0.24rem 0.55rem", fontSize: "0.74rem" }}
-                        onClick={() => onGenerateQr(shop)}
-                      >
-                        + Issue QR
-                      </button>
-                    )}
-                  </td>
-
-                  <td>
-                    <strong>{getShopTypeLabel(shop.type)}</strong>
-                    <div className={styles.muted}>{shop.licence_holder}</div>
-                    {shop.gstin && <div className={styles.muted}>GSTIN: {shop.gstin}</div>}
-                  </td>
-
-                  <td>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-                      {shopLicences.map((lic) => (
-                        <div key={lic.id}>
-                          <strong>Form {lic.form_type}</strong>: {lic.licence_no}
-                          <div className={styles.muted}>
-                            Valid {lic.valid_until || "—"} ·{" "}
-                            {lic.verified_at ? `Verified ${lic.verified_at}` : "Unverified"}
-                          </div>
-                          <button
-                            type="button"
-                            className={lic.verified_at ? styles.secondaryBtn : styles.primaryBtn}
-                            style={{ marginTop: "0.22rem", padding: "0.24rem 0.58rem", fontSize: "0.74rem" }}
-                            onClick={() => onToggleLicence(lic.id)}
-                          >
-                            {lic.verified_at ? "Revoke" : "Verify"}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </td>
-
-                  <td>
-                    {activePh ? (
-                      <>
-                        <strong>{activePh.name}</strong>
-                        <div className={styles.muted}>{activePh.registration_no}</div>
+                      {qr ? (
                         <div className={styles.muted}>
-                          Valid {activePh.reg_valid_until || "—"}
+                          QR active · <strong>{qr.scan_count}</strong> scans
                         </div>
-                      </>
-                    ) : (
-                      <span className={styles.muted}>None active</span>
-                    )}
-                  </td>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          style={{ marginTop: "0.3rem", padding: "0.24rem 0.55rem", fontSize: "0.74rem" }}
+                          onClick={() => onGenerateQr(shop)}
+                        >
+                          + Issue QR
+                        </button>
+                      )}
+                    </td>
 
-                  <td>
-                    <span className={statusBadge(shop.status)}>{shop.status}</span>
-                    <div className={styles.muted} style={{ marginTop: "0.3rem" }}>
-                      Confirmed: {shop.weekly_confirmed_at || "Never"}
-                    </div>
-                    <div className={styles.muted}>
-                      Activity: {shop.stock_updated_at || "Never"}
-                    </div>
-                    {shop.status === "live" && !publicVisible && (
-                      <div style={{ marginTop: "0.25rem" }}>
-                        <span className={overdue ? styles.badgeRed : styles.badgeAmber}>
-                          {overdue ? "Overdue (>7d)" : "Unconfirmed"}
-                        </span>
-                      </div>
-                    )}
-                  </td>
+                    <td>
+                      <strong>{getShopTypeLabel(shop.type)}</strong>
+                      <div className={styles.muted}>{shop.licence_holder}</div>
+                      {shop.gstin && <div className={styles.muted}>GSTIN: {shop.gstin}</div>}
+                    </td>
 
-                  <td>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-                      {/* Quick approval / suspension buttons */}
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem" }}>
-                        {shop.status === "pending" && (
-                          <button
-                            type="button"
-                            className={styles.primaryBtn}
-                            style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
-                            onClick={() => onSetShopStatus(shop, "live")}
-                          >
-                            Approve &amp; Go Live
-                          </button>
-                        )}
-                        {shop.status === "verified" && (
-                          <button
-                            type="button"
-                            className={styles.primaryBtn}
-                            style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
-                            onClick={() => onSetShopStatus(shop, "live")}
-                          >
-                            Go Live
-                          </button>
-                        )}
-                        {shop.status !== "suspended" ? (
-                          <button
-                            type="button"
-                            className={styles.dangerBtn}
-                            style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
-                            onClick={() => onSetShopStatus(shop, "suspended")}
-                          >
-                            Suspend
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className={styles.primaryBtn}
-                            style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
-                            onClick={() => onSetShopStatus(shop, "live")}
-                          >
-                            Reactivate
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Full status selector + Edit / Manage drawers */}
-                      <select
-                        aria-label={`Set status for ${shop.name}`}
-                        value={shop.status}
-                        onChange={(e) => onSetShopStatus(shop, e.target.value)}
-                        style={{
-                          minHeight: "2rem",
-                          padding: "0.25rem 0.45rem",
-                          borderRadius: "6px",
-                          border: "1px solid var(--border-strong)",
-                          background: "var(--surface)",
-                          fontSize: "0.8rem",
-                        }}
-                      >
-                        {SHOP_STATUSES.map((s) => (
-                          <option key={s.value} value={s.value}>
-                            Status: {s.label}
-                          </option>
+                    <td>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                        {shopLicences.map((lic) => (
+                          <div key={lic.id}>
+                            <strong>Form {lic.form_type}</strong>: {lic.licence_no}
+                            <div className={styles.muted}>
+                              Valid {formatShortDate(lic.valid_until) || "—"} ·{" "}
+                              {lic.verified_at
+                                ? `Verified ${formatShortDate(lic.verified_at)}`
+                                : "Unverified"}
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", marginTop: "0.22rem" }}>
+                              <button
+                                type="button"
+                                className={lic.verified_at ? styles.secondaryBtn : styles.primaryBtn}
+                                style={{ padding: "0.24rem 0.58rem", fontSize: "0.74rem" }}
+                                onClick={() => onToggleLicence(lic)}
+                              >
+                                {lic.verified_at ? "Revoke" : "Verify"}
+                              </button>
+                              {lic.file_key && (
+                                <a
+                                  href={`/api/files/${lic.file_key}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={styles.secondaryBtn}
+                                  style={{ padding: "0.24rem 0.58rem", fontSize: "0.74rem" }}
+                                >
+                                  View file
+                                </a>
+                              )}
+                            </div>
+                          </div>
                         ))}
-                      </select>
-
-                      <div style={{ display: "flex", gap: "0.3rem" }}>
-                        <button
-                          type="button"
-                          className={styles.secondaryBtn}
-                          style={{ padding: "0.24rem 0.55rem", fontSize: "0.74rem" }}
-                          onClick={() => {
-                            setFormError("");
-                            setEditingShopId(editingShopId === shop.id ? null : shop.id);
-                            setManageShopId(null);
-                          }}
-                        >
-                          Edit shop
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.secondaryBtn}
-                          style={{ padding: "0.24rem 0.55rem", fontSize: "0.74rem" }}
-                          onClick={() => {
-                            setFormError("");
-                            setManageShopId(manageShopId === shop.id ? null : shop.id);
-                            setEditingShopId(null);
-                          }}
-                        >
-                          Licences / Staff
-                        </button>
                       </div>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+                    </td>
+
+                    <td>
+                      {activePh ? (
+                        <>
+                          <strong>{activePh.name}</strong>
+                          <div className={styles.muted}>{activePh.registration_no}</div>
+                          <div className={styles.muted}>
+                            Valid {formatShortDate(activePh.reg_valid_until) || "—"}
+                          </div>
+                          {activePh.certificate_key && (
+                            <a
+                              href={`/api/files/${activePh.certificate_key}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={styles.link}
+                              style={{ fontSize: "0.76rem" }}
+                            >
+                              Certificate →
+                            </a>
+                          )}
+                        </>
+                      ) : (
+                        <span className={styles.muted}>None active</span>
+                      )}
+                    </td>
+
+                    <td>
+                      <span className={statusBadge(shop.status)}>{shop.status}</span>
+                      <div className={styles.muted} style={{ marginTop: "0.3rem" }}>
+                        Confirmed: {formatShortDate(shop.weekly_confirmed_at) || "Never"}
+                      </div>
+                      <div className={styles.muted}>
+                        Activity: {formatShortDate(shop.stock_updated_at) || "Never"}
+                      </div>
+                      {shop.status === "live" && !publicVisible && (
+                        <div style={{ marginTop: "0.25rem" }}>
+                          <span className={overdue ? styles.badgeRed : styles.badgeAmber}>
+                            {overdue ? "Overdue (>7d)" : "Unconfirmed"}
+                          </span>
+                        </div>
+                      )}
+                    </td>
+
+                    <td>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem" }}>
+                          {shop.status === "pending" && (
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
+                              onClick={() => onSetShopStatus(shop, "live")}
+                            >
+                              Approve &amp; Go Live
+                            </button>
+                          )}
+                          {shop.status === "verified" && (
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
+                              onClick={() => onSetShopStatus(shop, "live")}
+                            >
+                              Go Live
+                            </button>
+                          )}
+                          {shop.status !== "suspended" ? (
+                            <button
+                              type="button"
+                              className={styles.dangerBtn}
+                              style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
+                              onClick={() => onSetShopStatus(shop, "suspended")}
+                            >
+                              Suspend
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              style={{ padding: "0.28rem 0.6rem", fontSize: "0.75rem" }}
+                              onClick={() => onSetShopStatus(shop, "live")}
+                            >
+                              Reactivate
+                            </button>
+                          )}
+                        </div>
+
+                        <select
+                          aria-label={`Set status for ${shop.name}`}
+                          value={shop.status}
+                          onChange={(e) => onSetShopStatus(shop, e.target.value)}
+                          style={{
+                            minHeight: "2rem",
+                            padding: "0.25rem 0.45rem",
+                            borderRadius: "6px",
+                            border: "1px solid var(--border-strong)",
+                            background: "var(--surface)",
+                            fontSize: "0.8rem",
+                          }}
+                        >
+                          {SHOP_STATUSES.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              Status: {s.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <div style={{ display: "flex", gap: "0.3rem" }}>
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            style={{ padding: "0.24rem 0.55rem", fontSize: "0.74rem" }}
+                            onClick={() => {
+                              setFormError("");
+                              setEditingShopId(
+                                Number(editingShopId) === Number(shop.id) ? null : shop.id
+                              );
+                              setManageShopId(null);
+                            }}
+                          >
+                            Edit shop
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            style={{ padding: "0.24rem 0.55rem", fontSize: "0.74rem" }}
+                            onClick={() => {
+                              setFormError("");
+                              setManageShopId(
+                                Number(manageShopId) === Number(shop.id) ? null : shop.id
+                              );
+                              setEditingShopId(null);
+                            }}
+                          >
+                            Licences / Staff
+                          </button>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>
 
-      {/* Inline Admin Shop Editor (overrides read-only fields on shops) */}
       {editingShop && (
         <form
           key={editingShop.id}
@@ -391,9 +423,6 @@ export default function AdminShopsTab({
           noValidate
         >
           <h2>Edit shop details — {editingShop.name}</h2>
-          <p className={styles.sub} style={{ marginBottom: "1rem" }}>
-            Admins can update identity fields locked from <code>shop_app</code>.
-          </p>
           <div className={styles.formGrid}>
             <label className={styles.field}>
               Shop name *
@@ -450,7 +479,6 @@ export default function AdminShopsTab({
         </form>
       )}
 
-      {/* Inline Licence & Pharmacist Manager for selected shop */}
       {managedShop && (
         <div className={styles.panel} style={{ marginTop: "1.25rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
@@ -505,7 +533,7 @@ export default function AdminShopsTab({
 
           <div>
             <h3 style={{ fontSize: "0.95rem", marginBottom: "0.6rem" }}>
-              Pharmacists ({state.pharmacists.filter((p) => p.shop_id === managedShop.id).length})
+              Pharmacists
             </h3>
             <div className={styles.tableWrap} style={{ marginBottom: "1rem" }}>
               <table className={styles.table}>
@@ -520,14 +548,15 @@ export default function AdminShopsTab({
                 </thead>
                 <tbody>
                   {state.pharmacists
-                    .filter((p) => p.shop_id === managedShop.id)
+                    .filter((p) => Number(p.shop_id) === Number(managedShop.id))
                     .map((ph) => (
                       <tr key={ph.id}>
                         <td><strong>{ph.name}</strong></td>
                         <td>{ph.registration_no}</td>
-                        <td>{ph.reg_valid_until || "—"}</td>
+                        <td>{formatShortDate(ph.reg_valid_until) || "—"}</td>
                         <td>
-                          {ph.active_from} → {ph.active_to || "Active"}
+                          {formatShortDate(ph.active_from)} →{" "}
+                          {formatShortDate(ph.active_to) || "Active"}
                         </td>
                         <td>
                           {ph.active_to === null ? (
@@ -556,7 +585,7 @@ export default function AdminShopsTab({
               <div className={styles.formGrid}>
                 <label className={styles.field}>
                   Full name *
-                  <input name="name" placeholder="e.g. Dr. Kavita Rao" />
+                  <input name="name" placeholder="Full name" />
                 </label>
                 <label className={styles.field}>
                   Council registration no *

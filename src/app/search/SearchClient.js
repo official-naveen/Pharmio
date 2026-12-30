@@ -1,17 +1,15 @@
-// Interactive search mirroring public_stock + search_shops(q) (status = 'live' only)
+// Interactive search backed by /api/public/search (PostgreSQL public_stock & search_shops).
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   SHOP_TYPES,
   formatCurrency,
-  getPublicShops,
-  getPublicStock,
+  formatShortDate,
   getShopTypeLabel,
   isWeeklyStockConfirmed,
-  searchPublicShops,
 } from "@/lib/schema";
 import styles from "./discovery.module.css";
 
@@ -29,49 +27,47 @@ export default function SearchClient() {
   const [query, setQuery] = useState(initialQuery);
   const [district, setDistrict] = useState("all");
   const [shopType, setShopType] = useState("all");
+  const [data, setData] = useState({ shops: [], stock: [], districts: [] });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const publicShops = useMemo(() => getPublicShops(), []);
-  const liveMap = useMemo(
-    () => new Map(publicShops.map((s) => [s.id, s])),
-    [publicShops]
-  );
-  const publicStock = useMemo(() => getPublicStock(), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const params = new URLSearchParams();
+        if (query.trim()) params.set("q", query.trim());
+        if (district !== "all") params.set("district", district);
+        if (shopType !== "all") params.set("type", shopType);
 
-  const districts = useMemo(
-    () => [...new Set(publicShops.map((s) => s.district))].sort(),
-    [publicShops]
-  );
+        const res = await fetch(`/api/public/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || "Failed to load search results.");
+        }
+        setData({
+          shops: json.shops ?? [],
+          stock: json.stock ?? [],
+          districts: json.districts ?? [],
+        });
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError(err.message);
+        }
+      } finally {
+        setLoading(false);
+      }
+    }, 180);
 
-  const medicineResults = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return publicStock
-      .map((item) => ({ item, shop: liveMap.get(item.shop_id) }))
-      .filter(({ shop }) => !!shop)
-      .filter(({ item, shop }) => {
-        if (district !== "all" && shop.district !== district) return false;
-        if (shopType !== "all" && shop.type !== shopType) return false;
-        if (!q) return true;
-        return [item.medicine_name, item.composition ?? "", item.company, item.pack]
-          .join(" ")
-          .toLowerCase()
-          .includes(q);
-      })
-      .sort((a, b) => {
-        const priceA = a.item.sale_price ?? a.item.mrp ?? Number.MAX_SAFE_INTEGER;
-        const priceB = b.item.sale_price ?? b.item.mrp ?? Number.MAX_SAFE_INTEGER;
-        return priceA - priceB;
-      });
-  }, [query, district, shopType, liveMap, publicStock]);
-
-  const shopResults = useMemo(() => {
-    // search_shops(q) requires at least 2 characters; show all live shops when empty
-    const base = query.trim().length >= 2 ? searchPublicShops(query) : query.trim().length === 0 ? publicShops : [];
-    return base.filter((s) => {
-      if (district !== "all" && s.district !== district) return false;
-      if (shopType !== "all" && s.type !== shopType) return false;
-      return true;
-    });
-  }, [query, district, shopType, publicShops]);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query, district, shopType]);
 
   return (
     <>
@@ -83,7 +79,7 @@ export default function SearchClient() {
           className={mode === "medicines" ? styles.modeActive : styles.modeTab}
           onClick={() => setMode("medicines")}
         >
-          Medicines (public_stock)
+          Medicines
         </button>
         <button
           type="button"
@@ -92,7 +88,7 @@ export default function SearchClient() {
           className={mode === "shops" ? styles.modeActive : styles.modeTab}
           onClick={() => setMode("shops")}
         >
-          Pharmacies (search_shops)
+          Pharmacies
         </button>
       </div>
 
@@ -104,8 +100,8 @@ export default function SearchClient() {
           aria-label="Search query"
           placeholder={
             mode === "medicines"
-              ? "Search medicine_name, composition, or company..."
-              : "Search name, subdomain, district, or 6-digit pincode..."
+              ? "Search medicine name, salt composition, or manufacturer..."
+              : "Search pharmacy name, subdomain, district, or 6-digit pincode..."
           }
         />
         <select
@@ -114,7 +110,7 @@ export default function SearchClient() {
           aria-label="Filter by district"
         >
           <option value="all">All districts</option>
-          {districts.map((d) => (
+          {data.districts.map((d) => (
             <option key={d} value={d}>
               {d}
             </option>
@@ -145,32 +141,41 @@ export default function SearchClient() {
         </button>
       </div>
 
-      {mode === "medicines" ? (
+      {error && <div className={styles.empty}>{error}</div>}
+
+      {!error && mode === "medicines" && (
         <>
           <p className={styles.count}>
-            Showing {medicineResults.length} listing
-            {medicineResults.length === 1 ? "" : "s"} from <code>public_stock</code>
+            {loading
+              ? "Searching available stock…"
+              : `Showing ${data.stock.length} listing${data.stock.length === 1 ? "" : "s"}`}
           </p>
 
-          {medicineResults.length === 0 ? (
+          {!loading && data.stock.length === 0 ? (
             <div className={styles.empty}>
-              No matching stock items found. Try another medicine name or clear filters.
+              No matching medicines found. Try another medicine name or clear filters.
             </div>
           ) : (
             <div className={styles.list}>
-              {medicineResults.map(({ item, shop }) => {
+              {data.stock.map((item) => {
                 const badge = stockBadge(item.quantity);
-                const isHospital = shop.type === "hospital";
+                const isHospital = item.shop_type === "hospital";
                 return (
-                  <article key={item.id} className={styles.card}>
+                  <article
+                    key={`${item.shop_id}-${item.medicine_name}-${item.company}-${item.pack}`}
+                    className={styles.card}
+                  >
                     <div className={styles.cardMain}>
                       <div className={styles.cardTitleRow}>
-                        <Link href={`/medicine/${item.id}`} className={styles.cardTitle}>
+                        <Link
+                          href={`/medicine/${encodeURIComponent(item.medicine_name)}`}
+                          className={styles.cardTitle}
+                        >
                           {item.medicine_name}
                         </Link>
                         <span className={badge.cls}>{badge.label}</span>
                         <span className={styles.badgeNeutral}>
-                          {getShopTypeLabel(shop.type)}
+                          {getShopTypeLabel(item.shop_type)}
                         </span>
                       </div>
 
@@ -181,13 +186,13 @@ export default function SearchClient() {
                       </p>
 
                       <div className={styles.shopMeta}>
-                        <Link href={`/shops/${shop.subdomain}`} className={styles.shopLink}>
-                          {shop.name}
+                        <Link href={`/shops/${item.shop_subdomain}`} className={styles.shopLink}>
+                          {item.shop_name}
                         </Link>
                         <span>
-                          {shop.district} — {shop.pincode}
+                          {item.shop_district} — {item.shop_pincode}
                         </span>
-                        <span>Updated {item.updated_at}</span>
+                        <span>Updated {formatShortDate(item.updated_at)}</span>
                       </div>
                     </div>
 
@@ -209,7 +214,7 @@ export default function SearchClient() {
                           <strong className={styles.salePrice}>
                             {formatCurrency(item.mrp)}
                           </strong>
-                          <span className={styles.mrp}>MRP (retail view)</span>
+                          <span className={styles.mrp}>MRP</span>
                         </>
                       )}
                     </div>
@@ -219,21 +224,23 @@ export default function SearchClient() {
             </div>
           )}
         </>
-      ) : (
+      )}
+
+      {!error && mode === "shops" && (
         <>
           <p className={styles.count}>
             {query.trim().length === 1
-              ? "Type at least 2 characters (matches search_shops(q) rule)."
-              : `Showing ${shopResults.length} live pharmac${shopResults.length === 1 ? "y" : "ies"}`}
+              ? "Type at least 2 characters to search pharmacies."
+              : loading
+              ? "Searching pharmacies…"
+              : `Showing ${data.shops.length} live pharmac${data.shops.length === 1 ? "y" : "ies"}`}
           </p>
 
-          {shopResults.length === 0 ? (
-            <div className={styles.empty}>
-              No live pharmacies matched your search.
-            </div>
+          {!loading && data.shops.length === 0 ? (
+            <div className={styles.empty}>No live pharmacies matched your search.</div>
           ) : (
             <div className={styles.list}>
-              {shopResults.map((shop) => {
+              {data.shops.map((shop) => {
                 const confirmed = isWeeklyStockConfirmed(shop);
                 return (
                   <article key={shop.id} className={styles.card}>
@@ -247,8 +254,8 @@ export default function SearchClient() {
                         </span>
                         <span className={confirmed ? styles.badgeIn : styles.badgeLow}>
                           {confirmed
-                            ? `Stock confirmed ${shop.weekly_confirmed_at}`
-                            : "Stock hidden — confirmation overdue"}
+                            ? `Stock confirmed ${formatShortDate(shop.weekly_confirmed_at)}`
+                            : "Stock confirmation overdue"}
                         </span>
                       </div>
                       <p className={styles.meta}>

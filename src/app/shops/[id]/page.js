@@ -1,40 +1,43 @@
-// Public pharmacy storefront (subdomain site) backed strictly by public_* views.
+// Public pharmacy storefront (subdomain page) backed by PostgreSQL public_* views.
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import {
-  getPublicLicences,
-  getPublicPharmacists,
-  getPublicShops,
-  getPublicStock,
-  isWeeklyStockConfirmed,
-} from "@/lib/schema";
+import { fetchShopStorefront } from "@/lib/publicQueries";
+import { isWeeklyStockConfirmed } from "@/lib/schema";
 import ShopStorefront from "./ShopStorefront";
 import styles from "./shop.module.css";
 
 export const metadata = { title: "Pharmacy storefront" };
 
 async function ShopDetails({ params }) {
-  // Next.js 16 passes dynamic route params as a Promise
   const { id } = await params;
-  const shop = getPublicShops().find(
-    (s) => String(s.id) === String(id) || s.subdomain === String(id).toLowerCase()
-  );
+  const result = await fetchShopStorefront(id);
 
-  if (!shop) {
+  if (!result.configured) {
+    return (
+      <main className={styles.page}>
+        <div className={styles.emptyState}>
+          <h3>Database not configured</h3>
+          <p>
+            Set <code>DATABASE_URL</code> and run <code>npm run db:init</code> to
+            enable live pharmacy storefronts.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!result.shop) {
     notFound();
   }
 
-  const licences = getPublicLicences(shop.id);
-  const pharmacists = getPublicPharmacists(shop.id);
-  const stock = getPublicStock(shop.id);
-  const confirmed = isWeeklyStockConfirmed(shop);
+  const confirmed = isWeeklyStockConfirmed(result.shop);
 
   return (
     <ShopStorefront
-      shop={shop}
-      licences={licences}
-      pharmacists={pharmacists}
-      stock={stock}
+      shop={result.shop}
+      licences={result.licences}
+      pharmacists={result.pharmacists}
+      stock={result.stock}
       confirmed={confirmed}
     />
   );
